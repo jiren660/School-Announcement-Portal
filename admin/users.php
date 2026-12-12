@@ -218,8 +218,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($user) {
                     $generated_password = generate_secure_password(14);
                     $new_hash = password_hash($generated_password, PASSWORD_DEFAULT);
-                    $upd = $pdo->prepare("UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?");
+                    $upd = $pdo->prepare("UPDATE users SET password_hash = ?, must_change_password = 1, password_change_requested = 0 WHERE id = ?");
                     $upd->execute([$new_hash, $id]);
+
+                    log_activity('admin_password_reissued', 'Super Admin re-issued password for ' . $user['email'], (int)$currentUser['id']);
 
                     $mailRes = send_admin_verification_email($pdo, (int)$user['id'], $user['name'], $user['email'], $generated_password);
                     if ($mailRes['success']) {
@@ -423,7 +425,7 @@ if ($pdo) {
         }
 
         $whereClause = !empty($where) ? 'WHERE ' . implode(' AND ', $where) : '';
-        $sql = "SELECT id, name, email, role, assigned_college, assigned_office, assigned_department, status, created_at FROM users {$whereClause} ORDER BY (status = 'pending_approval') DESC, role ASC, name ASC";
+        $sql = "SELECT id, name, email, role, assigned_college, assigned_office, assigned_department, status, email_verified, email_verified_at, password_change_requested, created_at FROM users {$whereClause} ORDER BY (status = 'pending_approval') DESC, role ASC, name ASC";
         $stmt = $pdo->prepare($sql);
         $stmt->execute($params);
         $users_list = $stmt->fetchAll();
@@ -616,7 +618,7 @@ require_once __DIR__ . '/includes/header.php';
                                                     <i class="fa-solid fa-envelope"></i> Email Unverified
                                                 </span>
                                             <?php endif; ?>
-                                            <?php if (($u['role'] ?? '') === 'student' && !empty($u['password_change_requested'])): ?>
+                                            <?php if (!empty($u['password_change_requested'])): ?>
                                                 <span class="badge" style="background: #fef3c7; color: #b45309; border: 1px solid #fde68a; font-size: 0.68rem;">
                                                     <i class="fa-solid fa-key"></i> PW Change Requested
                                                 </span>

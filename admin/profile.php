@@ -32,10 +32,24 @@ if ($pdo) {
 $mustChangePw = !empty($userRow['must_change_password']) || isset($_GET['change_password']);
 $emailVerified = !empty($userRow['email_verified']);
 $loggedInWithEmail = !empty($_SESSION['logged_in_with_email']);
+$pwRequested = !empty($userRow['password_change_requested']);
+$canChangePwDirectly = is_super_admin() || !empty($userRow['must_change_password']);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!verify_csrf_token()) {
         $error_msg = 'Security token invalid.';
+    } elseif (($_POST['action'] ?? '') === 'request_password_reissue' && !is_super_admin()) {
+        if ($pdo) {
+            try {
+                $stmt = $pdo->prepare("UPDATE users SET password_change_requested = 1 WHERE id = ?");
+                $stmt->execute([$currentUser['id']]);
+                $pwRequested = true;
+                log_activity('admin_password_request', 'Requested password re-issue from Super Administrator.', (int)$currentUser['id']);
+                $success_msg = 'Your password change request has been sent to the Super Administrator. Once approved, a newly generated password will be sent to your registered email address.';
+            } catch (PDOException $e) {
+                $error_msg = 'Database error submitting request: ' . $e->getMessage();
+            }
+        }
     } else {
         $new_name = trim($_POST['name'] ?? '');
         $current_pw = $_POST['current_password'] ?? '';
@@ -45,7 +59,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (empty($new_name)) {
             $error_msg = 'Name cannot be empty.';
         } elseif (!empty($new_pw)) {
-            if (!$loggedInWithEmail) {
+            if (!$canChangePwDirectly) {
+                $error_msg = 'You must submit a password change request to the Super Administrator first so a new password can be re-issued to your registered email.';
+            } elseif (!$loggedInWithEmail) {
                 $error_msg = 'Administrators can only change their password after signing in using their registered email address.';
             } elseif (!$emailVerified) {
                 $error_msg = 'Your email address must be verified via SMTP before you can change your password.';
@@ -138,29 +154,46 @@ require_once __DIR__ . '/includes/header.php';
                     <h4 style="font-size: 0.95rem; font-weight: 700; color: #0f172a; margin-bottom: 0.5rem;">
                         <i class="fa-solid fa-key"></i> Change Password
                     </h4>
-                    <?php if ($mustChangePw): ?>
-                        <div class="alert alert-warning" style="margin-bottom: 1rem; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; padding: 0.75rem 1rem; border-radius: 8px; font-size: 0.85rem;">
-                            <i class="fa-solid fa-triangle-exclamation"></i> You signed in with a pre-generated password. Please set your own personal password below.
+                    <?php if ($canChangePwDirectly): ?>
+                        <?php if ($mustChangePw): ?>
+                            <div class="alert alert-warning" style="margin-bottom: 1rem; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; padding: 0.75rem 1rem; border-radius: 8px; font-size: 0.85rem;">
+                                <i class="fa-solid fa-triangle-exclamation"></i> You signed in with a re-issued / pre-generated password. Please set your new personal password below.
+                            </div>
+                        <?php endif; ?>
+                        <p style="font-size: 0.8rem; color: #64748b; margin-bottom: 0.85rem;">
+                            Password changes are only permitted after signing in with your verified registered email address.
+                        </p>
+                        
+                        <div class="form-group">
+                            <label class="form-label">Current Password</label>
+                            <input type="password" name="current_password" class="form-control" placeholder="Enter your current or re-issued password">
+                        </div>
+
+                        <div class="form-group">
+                            <label class="form-label">New Password (Leave blank to keep current)</label>
+                            <input type="password" name="new_password" class="form-control" placeholder="Minimum 8 characters" minlength="8">
+                        </div>
+
+                        <div class="form-group">
+                            <label class="form-label">Confirm New Password</label>
+                            <input type="password" name="confirm_password" class="form-control" placeholder="Re-enter new password" minlength="8">
+                        </div>
+                    <?php else: ?>
+                        <div style="background: #fffbeb; border: 1px solid #fde68a; border-radius: 10px; padding: 1rem; font-size: 0.84rem; color: #78350f; line-height: 1.55;">
+                            <p style="margin-bottom: 0.75rem;">
+                                To change your password, you must request a password re-issue first. The <strong>Super Administrator</strong> will re-issue a new password and send it to your registered email address (<strong><?= h($currentUser['email']) ?></strong>).
+                            </p>
+                            <?php if ($pwRequested): ?>
+                                <span class="badge" style="background: #fef3c7; color: #b45309; font-weight: 700; padding: 0.4rem 0.75rem;">
+                                    <i class="fa-solid fa-clock"></i> Password Re-issue Request Pending Super Admin
+                                </span>
+                            <?php else: ?>
+                                <button type="submit" form="requestPwReissueForm" class="btn btn-outline btn-sm" style="background: #ffffff; border-color: #f59e0b; color: #b45309;">
+                                    <i class="fa-solid fa-paper-plane"></i> Request Password Re-issue from Super Admin
+                                </button>
+                            <?php endif; ?>
                         </div>
                     <?php endif; ?>
-                    <p style="font-size: 0.8rem; color: #64748b; margin-bottom: 0.85rem;">
-                        Password changes are only permitted after signing in with your verified registered email address.
-                    </p>
-                    
-                    <div class="form-group">
-                        <label class="form-label">Current Password</label>
-                        <input type="password" name="current_password" class="form-control" placeholder="Enter your current or pre-generated password">
-                    </div>
-
-                    <div class="form-group">
-                        <label class="form-label">New Password (Leave blank to keep current)</label>
-                        <input type="password" name="new_password" class="form-control" placeholder="Minimum 8 characters" minlength="8">
-                    </div>
-
-                    <div class="form-group">
-                        <label class="form-label">Confirm New Password</label>
-                        <input type="password" name="confirm_password" class="form-control" placeholder="Re-enter new password" minlength="8">
-                    </div>
                 </div>
 
                 <div style="border-top: 1px solid #e2e8f0; padding-top: 1rem;">
@@ -169,6 +202,12 @@ require_once __DIR__ . '/includes/header.php';
                     </button>
                 </div>
             </form>
+            <?php if (!$canChangePwDirectly && !$pwRequested): ?>
+                <form method="POST" action="profile.php" id="requestPwReissueForm" style="display:none;">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="action" value="request_password_reissue">
+                </form>
+            <?php endif; ?>
         </div>
     </div>
 
