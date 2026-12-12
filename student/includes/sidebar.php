@@ -12,6 +12,7 @@ if (!defined('STUDENT_INIT')) {
 $activeType = $_GET['type'] ?? 'home';
 $currentScript = basename($_SERVER['PHP_SELF']);
 $branding = get_institution_branding('../');
+$schoolYear = trim((string)get_system_setting('academic_year', 'A.Y. ' . date('Y') . '-' . ((int)date('Y') + 1)));
 ?>
 <aside class="admin-sidebar" id="adminSidebar">
     <!-- Brand Header with Official University Logo -->
@@ -23,6 +24,9 @@ $branding = get_institution_branding('../');
             <div class="brand-text">
                 <span class="brand-title"><?= h($branding['portal_name']) ?></span>
                 <span class="brand-subtitle" style="color: #38bdf8;">Announcement Feed</span>
+                <span style="display: block; font-size: 0.66rem; font-weight: 700; color: #bae6fd; margin-top: 0.12rem; letter-spacing: 0.03em;">
+                    <i class="fa-regular fa-calendar"></i> <?= h($schoolYear) ?>
+                </span>
             </div>
         </a>
         <button type="button" class="sidebar-close-btn" id="sidebarCloseBtn" aria-label="Close sidebar">

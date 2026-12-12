@@ -146,18 +146,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $reviewer_id = ($status === 'published') ? $currentUser['id'] : null;
                 $reviewed_at = ($status === 'published') ? $now : null;
 
-                // Determine Expiration Period (Default: 2 months; Super Admin can override)
+                // Determine Expiration Period (All admins can set; default: 2 months; Super Admin can override Never Expire)
                 $expires_at = null;
-                if ($status === 'published') {
-                    if (is_super_admin()) {
-                        if (!empty($_POST['never_expires'])) {
-                            $expires_at = null;
-                        } elseif (!empty($_POST['expires_at'])) {
-                            $parsedExp = strtotime($_POST['expires_at']);
-                            $expires_at = $parsedExp ? date('Y-m-d H:i:s', $parsedExp) : calculate_default_expires_at($now);
-                        } else {
-                            $expires_at = calculate_default_expires_at($now);
-                        }
+                if ($status === 'published' || $status === 'pending_approval') {
+                    if (is_super_admin() && !empty($_POST['never_expires'])) {
+                        $expires_at = null;
+                    } elseif (!empty($_POST['expires_at'])) {
+                        $parsedExp = strtotime($_POST['expires_at']);
+                        $expires_at = $parsedExp ? date('Y-m-d H:i:s', $parsedExp) : calculate_default_expires_at($now);
                     } else {
                         $expires_at = calculate_default_expires_at($now);
                     }
@@ -478,27 +474,23 @@ require_once __DIR__ . '/includes/header.php';
                             <i class="fa-solid fa-hourglass-half" style="color: var(--primary);"></i>
                             <span>Announcement Expiration Period</span>
                         </label>
-                        <?php if (is_super_admin()): ?>
-                            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.85rem; align-items: center;">
-                                <div>
-                                    <label style="font-size: 0.78rem; font-weight: 600; color: #64748b; display: block; margin-bottom: 0.35rem;">Expires At (Default: <?= get_default_expiration_months() ?> Months)</label>
-                                    <input type="datetime-local" id="expiresAtInput" name="expires_at" class="form-control" value="<?= date('Y-m-d\TH:i', strtotime(calculate_default_expires_at())) ?>">
-                                </div>
-                                <div style="padding-top: 1.15rem;">
-                                    <label style="display: inline-flex; align-items: center; gap: 0.45rem; font-size: 0.84rem; font-weight: 600; color: #0f172a; cursor: pointer;">
-                                        <input type="checkbox" name="never_expires" value="1" onchange="document.getElementById('expiresAtInput').disabled = this.checked;">
-                                        <span>Override: Never Expire</span>
-                                    </label>
-                                </div>
+                        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.85rem; align-items: center;">
+                            <div>
+                                <label style="font-size: 0.78rem; font-weight: 600; color: #64748b; display: block; margin-bottom: 0.35rem;">Expires At (Default: <?= get_default_expiration_months() ?> Months)</label>
+                                <input type="datetime-local" id="expiresAtInput" name="expires_at" class="form-control" min="<?= date('Y-m-d\TH:i') ?>" value="<?= date('Y-m-d\TH:i', strtotime(calculate_default_expires_at())) ?>">
                             </div>
-                            <div class="form-hint">
-                                <span>As Super Admin, you may customize the expiration date or set it to never expire.</span>
+                            <?php if (is_super_admin()): ?>
+                            <div style="padding-top: 1.15rem;">
+                                <label style="display: inline-flex; align-items: center; gap: 0.45rem; font-size: 0.84rem; font-weight: 600; color: #0f172a; cursor: pointer;">
+                                    <input type="checkbox" name="never_expires" value="1" onchange="document.getElementById('expiresAtInput').disabled = this.checked;">
+                                    <span>Override: Never Expire</span>
+                                </label>
                             </div>
-                        <?php else: ?>
-                            <div style="font-size: 0.84rem; color: #475569; line-height: 1.5;">
-                                Published announcements automatically expire after <strong><?= get_default_expiration_months() ?> months</strong> from publication. Only the Super Administrator can extend or override this expiration period.
-                            </div>
-                        <?php endif; ?>
+                            <?php endif; ?>
+                        </div>
+                        <div class="form-hint">
+                            <span><?= is_super_admin() ? 'As Super Admin, you may customize the expiration date or set it to never expire.' : 'Set when this announcement should automatically expire (default: ' . get_default_expiration_months() . ' months). The Super Admin can override this later.' ?></span>
+                        </div>
                     </div>
 
                     <!-- Prominence Toggles -->

@@ -305,7 +305,7 @@ require_once __DIR__ . '/includes/header.php';
                 <span style="font-size: 0.72rem; color: #64748b; font-weight: 600;">Unpublished</span>
             </div>
         </a>
-        <a href="analytics.php" class="metric-card">
+        <a href="view_announcements.php" class="metric-card">
             <div class="metric-icon-box" style="background: #fdf2f8; color: #db2777;">
                 <i class="fa-solid fa-chart-line"></i>
             </div>

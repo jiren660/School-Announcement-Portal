@@ -171,11 +171,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit;
     }
 
-    // 3. TOGGLE ACTIVATE / DEACTIVATE STATUS
+    // 3. TOGGLE ACTIVATE / DEACTIVATE STATUS (Super Admin only)
     elseif ($action === 'toggle_status') {
         $id = (int)($_POST['id'] ?? 0);
 
-        if ($id <= 0) {
+        if (!is_super_admin()) {
+            set_flash('danger', 'Only Super Administrators can activate or deactivate user accounts.');
+        } elseif ($id <= 0) {
             set_flash('danger', 'Invalid user ID.');
         } elseif ($id === (int)$currentUser['id']) {
             set_flash('danger', 'You cannot deactivate your own administrator account.');
@@ -203,11 +205,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit;
     }
 
-    // 4. RE-ISSUE PRE-GENERATED PASSWORD & SEND VIA SMTP
+    // 4. RE-ISSUE PRE-GENERATED PASSWORD & SEND VIA SMTP (Super Admin only)
     elseif ($action === 'reset_password') {
         $id = (int)($_POST['id'] ?? 0);
 
-        if ($id <= 0) {
+        if (!is_super_admin()) {
+            set_flash('danger', 'Only Super Administrators can re-issue passwords.');
+        } elseif ($id <= 0) {
             set_flash('danger', 'Invalid user ID.');
         } else {
             try {
@@ -240,10 +244,12 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit;
     }
 
-    // 4b. RESEND VERIFICATION EMAIL
+    // 4b. RESEND VERIFICATION EMAIL (Super Admin only)
     elseif ($action === 'resend_verification') {
         $id = (int)($_POST['id'] ?? 0);
-        if ($id <= 0) {
+        if (!is_super_admin()) {
+            set_flash('danger', 'Only Super Administrators can send verification emails.');
+        } elseif ($id <= 0) {
             set_flash('danger', 'Invalid user ID.');
         } else {
             try {
@@ -268,11 +274,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit;
     }
 
-    // 5. DELETE USER (Allowed only for deactivated accounts, cannot delete self or super admin)
+    // 5. DELETE USER (Super Admin only; allowed only for deactivated accounts)
     elseif ($action === 'delete') {
         $id = (int)($_POST['id'] ?? 0);
 
-        if ($id <= 0) {
+        if (!is_super_admin()) {
+            set_flash('danger', 'Only Super Administrators can delete user accounts.');
+        } elseif ($id <= 0) {
             set_flash('danger', 'Invalid user ID.');
         } elseif ($id === (int)$currentUser['id']) {
             set_flash('danger', 'You cannot delete your own account.');
@@ -658,47 +666,49 @@ require_once __DIR__ . '/includes/header.php';
                                             <i class="fa-solid fa-pen-to-square"></i> Edit
                                         </button>
 
-                                        <?php if (is_admin_role($u['role'] ?? '') && empty($u['email_verified'])): ?>
-                                            <form method="POST" action="users.php" style="display:inline;">
-                                                <?= csrf_field() ?>
-                                                <input type="hidden" name="action" value="resend_verification">
-                                                <input type="hidden" name="id" value="<?= (int)$u['id'] ?>">
-                                                <button type="submit" class="btn btn-outline btn-sm" title="Send SMTP email verification link">
-                                                    <i class="fa-solid fa-paper-plane"></i> Verify Email
-                                                </button>
-                                            </form>
-                                        <?php endif; ?>
+                                        <?php if (is_super_admin()): ?>
+                                            <?php if (is_admin_role($u['role'] ?? '') && empty($u['email_verified'])): ?>
+                                                <form method="POST" action="users.php" style="display:inline;">
+                                                    <?= csrf_field() ?>
+                                                    <input type="hidden" name="action" value="resend_verification">
+                                                    <input type="hidden" name="id" value="<?= (int)$u['id'] ?>">
+                                                    <button type="submit" class="btn btn-outline btn-sm" title="Send SMTP email verification link">
+                                                        <i class="fa-solid fa-paper-plane"></i> Verify Email
+                                                    </button>
+                                                </form>
+                                            <?php endif; ?>
 
-                                        <!-- Reset / Authorize Password Button -->
-                                        <?php if (($u['role'] ?? '') === 'student' && is_super_admin()): ?>
-                                            <button type="button" class="btn btn-outline btn-sm" style="color: #7c3aed; border-color: #ddd6fe;" onclick="openStudentPwModal(<?= (int)$u['id'] ?>, <?= h(json_encode($u['name'])) ?>)" title="Authorize and set student password">
-                                                <i class="fa-solid fa-key"></i> Set Student Pass
-                                            </button>
-                                        <?php else: ?>
-                                            <button type="button" class="btn btn-outline btn-sm" onclick="openResetPasswordModal(<?= (int)$u['id'] ?>, <?= h(json_encode($u['name'])) ?>)" title="Re-issue pre-generated password via SMTP">
-                                                <i class="fa-solid fa-key"></i> Re-issue Pass
-                                            </button>
-                                        <?php endif; ?>
+                                            <!-- Reset / Authorize Password Button -->
+                                            <?php if (($u['role'] ?? '') === 'student'): ?>
+                                                <button type="button" class="btn btn-outline btn-sm" style="color: #7c3aed; border-color: #ddd6fe;" onclick="openStudentPwModal(<?= (int)$u['id'] ?>, <?= h(json_encode($u['name'])) ?>)" title="Authorize and set student password">
+                                                    <i class="fa-solid fa-key"></i> Set Student Pass
+                                                </button>
+                                            <?php else: ?>
+                                                <button type="button" class="btn btn-outline btn-sm" onclick="openResetPasswordModal(<?= (int)$u['id'] ?>, <?= h(json_encode($u['name'])) ?>)" title="Re-issue pre-generated password via SMTP">
+                                                    <i class="fa-solid fa-key"></i> Re-issue Pass
+                                                </button>
+                                            <?php endif; ?>
 
-                                        <!-- Activate / Deactivate Toggle Button -->
-                                        <?php if ((int)$u['id'] !== (int)$currentUser['id']): ?>
-                                            <?php if ($u['status'] === 'active'): ?>
-                                                <button type="button" class="btn btn-outline-danger btn-sm" onclick="openToggleStatusModal(<?= (int)$u['id'] ?>, <?= h(json_encode($u['name'])) ?>, 'deactivate')" title="Deactivate user">
-                                                    <i class="fa-solid fa-user-slash"></i> Deactivate
-                                                </button>
-                                            <?php elseif ($u['status'] === 'inactive'): ?>
-                                                <button type="button" class="btn btn-success btn-sm" onclick="openToggleStatusModal(<?= (int)$u['id'] ?>, <?= h(json_encode($u['name'])) ?>, 'activate')" title="Activate user">
-                                                    <i class="fa-solid fa-user-check"></i> Activate
-                                                </button>
-                                                <!-- Delete button: only available when account is deactivated -->
-                                                <button type="button" class="btn btn-outline-danger btn-sm" onclick="openDeleteUserModal(<?= (int)$u['id'] ?>, <?= h(json_encode($u['name'])) ?>)" title="Permanently delete deactivated user">
-                                                    <i class="fa-solid fa-trash"></i> Delete
-                                                </button>
-                                            <?php elseif ($u['status'] === 'rejected'): ?>
-                                                <!-- Delete button for rejected registration -->
-                                                <button type="button" class="btn btn-outline-danger btn-sm" onclick="openDeleteUserModal(<?= (int)$u['id'] ?>, <?= h(json_encode($u['name'])) ?>)" title="Permanently delete rejected registration">
-                                                    <i class="fa-solid fa-trash"></i> Delete
-                                                </button>
+                                            <!-- Activate / Deactivate Toggle Button -->
+                                            <?php if ((int)$u['id'] !== (int)$currentUser['id']): ?>
+                                                <?php if ($u['status'] === 'active'): ?>
+                                                    <button type="button" class="btn btn-outline-danger btn-sm" onclick="openToggleStatusModal(<?= (int)$u['id'] ?>, <?= h(json_encode($u['name'])) ?>, 'deactivate')" title="Deactivate user">
+                                                        <i class="fa-solid fa-user-slash"></i> Deactivate
+                                                    </button>
+                                                <?php elseif ($u['status'] === 'inactive'): ?>
+                                                    <button type="button" class="btn btn-success btn-sm" onclick="openToggleStatusModal(<?= (int)$u['id'] ?>, <?= h(json_encode($u['name'])) ?>, 'activate')" title="Activate user">
+                                                        <i class="fa-solid fa-user-check"></i> Activate
+                                                    </button>
+                                                    <!-- Delete button: only available when account is deactivated -->
+                                                    <button type="button" class="btn btn-outline-danger btn-sm" onclick="openDeleteUserModal(<?= (int)$u['id'] ?>, <?= h(json_encode($u['name'])) ?>)" title="Permanently delete deactivated user">
+                                                        <i class="fa-solid fa-trash"></i> Delete
+                                                    </button>
+                                                <?php elseif ($u['status'] === 'rejected'): ?>
+                                                    <!-- Delete button for rejected registration -->
+                                                    <button type="button" class="btn btn-outline-danger btn-sm" onclick="openDeleteUserModal(<?= (int)$u['id'] ?>, <?= h(json_encode($u['name'])) ?>)" title="Permanently delete rejected registration">
+                                                        <i class="fa-solid fa-trash"></i> Delete
+                                                    </button>
+                                                <?php endif; ?>
                                             <?php endif; ?>
                                         <?php endif; ?>
                                     </div>
