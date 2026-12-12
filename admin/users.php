@@ -7,6 +7,7 @@
 
 define('APP_INIT', true);
 require_once __DIR__ . '/includes/auth.php';
+require_once dirname(__DIR__) . '/config/mailer.php';
 require_specific_role([ROLE_SUPER_ADMIN, 'admin', ROLE_COLLEGE_ADMIN]);
 
 $currentUser = current_user();
@@ -30,11 +31,10 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $action = $_POST['action'] ?? '';
     $allowed_roles = ['super_admin', 'university_admin', 'office_admin', 'college_admin', 'department_admin', 'student', 'admin', 'announcer'];
 
-    // 1. ADD USER
+    // 1. ADD USER (Pre-generates secure hashed password & sends SMTP verification email)
     if ($action === 'add') {
         $name = trim($_POST['name'] ?? '');
         $email = trim($_POST['email'] ?? '');
-        $password = $_POST['password'] ?? '';
         $role = trim($_POST['role'] ?? 'college_admin');
         
         $assigned_office = ($role === 'office_admin') ? trim($_POST['assigned_office'] ?? '') : null;
@@ -67,9 +67,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if (empty($name) || strlen($name) < 2) {
             set_flash('danger', 'User full name is required and must be at least 2 characters.');
         } elseif (!filter_var($email, FILTER_VALIDATE_EMAIL)) {
-            set_flash('danger', 'A valid email address is required.');
-        } elseif (strlen($password) < 6) {
-            set_flash('danger', 'Password must be at least 6 characters long.');
+            set_flash('danger', 'A valid registered email address is required.');
         } elseif (!in_array($role, $allowed_add_roles, true)) {
             set_flash('danger', 'Invalid administrator role selected.');
         } elseif ($role === 'office_admin' && empty($assigned_office)) {
@@ -86,18 +84,25 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 if ($checkStmt->fetch()) {
                     set_flash('danger', 'An account with email "' . h($email) . '" already exists.');
                 } else {
-                    $password_hash = password_hash($password, PASSWORD_DEFAULT);
+                    $generated_password = generate_secure_password(14);
+                    $password_hash = password_hash($generated_password, PASSWORD_DEFAULT);
                     $ins = $pdo->prepare("
-                        INSERT INTO users (name, email, password_hash, role, assigned_college, assigned_office, assigned_department, status, created_at)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        INSERT INTO users (name, email, password_hash, role, assigned_college, assigned_office, assigned_department, email_verified, must_change_password, status, created_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1, ?, ?)
                     ");
                     $ins->execute([$name, $email, $password_hash, $role, $assigned_college, $assigned_office, $assigned_department, $status, date('Y-m-d H:i:s')]);
+                    $newUserId = (int)$pdo->lastInsertId();
                     $unitLabel = $assigned_office ?: ($assigned_college ?: $assigned_department);
-                    
-                    if ($status === 'pending_approval') {
-                        set_flash('success', 'Department Administrator account for "' . h($name) . '" has been created and submitted for Super Administrator approval.');
+
+                    $mailRes = send_admin_verification_email($pdo, $newUserId, $name, $email, $generated_password);
+                    if ($mailRes['success']) {
+                        if ($status === 'pending_approval') {
+                            set_flash('success', 'Department Administrator "' . h($name) . '" created. SMTP verification email with pre-generated password sent to ' . h($email) . ' (awaiting Super Admin approval).');
+                        } else {
+                            set_flash('success', 'Admin account "' . h($name) . '" (' . format_role_label($role, $unitLabel) . ') created! SMTP verification email with pre-generated password sent to ' . h($email) . '.');
+                        }
                     } else {
-                        set_flash('success', 'User account for "' . h($name) . '" (' . format_role_label($role, $unitLabel) . ') has been created successfully.');
+                        set_flash('warning', 'Admin account "' . h($name) . '" created with a pre-generated password, but SMTP email delivery failed: ' . h((string)$mailRes['error']) . '. Please configure SMTP in System Settings and resend verification.');
                     }
                 }
             } catch (PDOException $e) {
@@ -198,35 +203,63 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         exit;
     }
 
-    // 4. RESET PASSWORD
+    // 4. RE-ISSUE PRE-GENERATED PASSWORD & SEND VIA SMTP
     elseif ($action === 'reset_password') {
         $id = (int)($_POST['id'] ?? 0);
-        $password = $_POST['new_password'] ?? '';
-        $confirm = $_POST['confirm_password'] ?? '';
 
         if ($id <= 0) {
             set_flash('danger', 'Invalid user ID.');
-        } elseif (strlen($password) < 6) {
-            set_flash('danger', 'New password must be at least 6 characters long.');
-        } elseif ($password !== $confirm) {
-            set_flash('danger', 'New password and confirmation password do not match.');
         } else {
             try {
-                $stmt = $pdo->prepare("SELECT name FROM users WHERE id = ?");
+                $stmt = $pdo->prepare("SELECT id, name, email, role FROM users WHERE id = ?");
                 $stmt->execute([$id]);
                 $user = $stmt->fetch();
 
                 if ($user) {
-                    $new_hash = password_hash($password, PASSWORD_DEFAULT);
-                    $upd = $pdo->prepare("UPDATE users SET password_hash = ? WHERE id = ?");
+                    $generated_password = generate_secure_password(14);
+                    $new_hash = password_hash($generated_password, PASSWORD_DEFAULT);
+                    $upd = $pdo->prepare("UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?");
                     $upd->execute([$new_hash, $id]);
 
-                    set_flash('success', 'Password for "' . h($user['name']) . '" has been successfully reset.');
+                    $mailRes = send_admin_verification_email($pdo, (int)$user['id'], $user['name'], $user['email'], $generated_password);
+                    if ($mailRes['success']) {
+                        set_flash('success', 'A new pre-generated password and verification link have been sent via SMTP to "' . h($user['email']) . '".');
+                    } else {
+                        set_flash('warning', 'Password was re-generated and hashed for "' . h($user['name']) . '", but SMTP delivery failed: ' . h((string)$mailRes['error']));
+                    }
                 } else {
                     set_flash('danger', 'User account not found.');
                 }
             } catch (PDOException $e) {
                 set_flash('danger', 'Database error resetting password: ' . $e->getMessage());
+            }
+        }
+        header('Location: users.php');
+        exit;
+    }
+
+    // 4b. RESEND VERIFICATION EMAIL
+    elseif ($action === 'resend_verification') {
+        $id = (int)($_POST['id'] ?? 0);
+        if ($id <= 0) {
+            set_flash('danger', 'Invalid user ID.');
+        } else {
+            try {
+                $stmt = $pdo->prepare("SELECT id, name, email, email_verified FROM users WHERE id = ?");
+                $stmt->execute([$id]);
+                $user = $stmt->fetch();
+                if ($user) {
+                    $mailRes = send_admin_verification_email($pdo, (int)$user['id'], $user['name'], $user['email']);
+                    if ($mailRes['success']) {
+                        set_flash('success', 'SMTP verification email sent to "' . h($user['email']) . '".');
+                    } else {
+                        set_flash('danger', 'Failed to send verification email: ' . h((string)$mailRes['error']));
+                    }
+                } else {
+                    set_flash('danger', 'User account not found.');
+                }
+            } catch (PDOException $e) {
+                set_flash('danger', 'Database error: ' . $e->getMessage());
             }
         }
         header('Location: users.php');
@@ -304,6 +337,39 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 }
             } catch (PDOException $e) {
                 set_flash('danger', 'Database error rejecting user: ' . $e->getMessage());
+            }
+        }
+        header('Location: users.php');
+        exit;
+    }
+
+    // 8. AUTHORIZE & SEND STUDENT PASSWORD RESET LINK (Super Admin only)
+    elseif ($action === 'authorize_student_password') {
+        if (!is_super_admin()) {
+            set_flash('danger', 'Only Super Administrators can authorize student password changes.');
+        } else {
+            $id = (int)($_POST['id'] ?? 0);
+            if ($id <= 0) {
+                set_flash('danger', 'Invalid student ID.');
+            } else {
+                try {
+                    $stStmt = $pdo->prepare("SELECT id, name, email FROM users WHERE id = ? AND role = 'student' LIMIT 1");
+                    $stStmt->execute([$id]);
+                    $student = $stStmt->fetch();
+                    if ($student) {
+                        $mailRes = send_student_password_reset_link($pdo, (int)$student['id'], $student['name'], $student['email']);
+                        log_activity('student_password_authorized', 'Super Admin authorized password reset link for student ' . $student['email'], (int)$currentUser['id']);
+                        if ($mailRes['success']) {
+                            set_flash('success', 'Authorized password reset link sent via SMTP to "' . h($student['email']) . '".');
+                        } else {
+                            set_flash('warning', 'Password reset link generated for "' . h($student['name']) . '", but SMTP delivery failed: ' . h((string)$mailRes['error']) . '. Reset link: ' . $mailRes['reset_url']);
+                        }
+                    } else {
+                        set_flash('warning', 'Student account not found.');
+                    }
+                } catch (PDOException $e) {
+                    set_flash('danger', 'Database error authorizing student password link: ' . $e->getMessage());
+                }
             }
         }
         header('Location: users.php');
@@ -411,6 +477,9 @@ require_once __DIR__ . '/includes/header.php';
                     <option value="office_admin" <?= $filter_role === 'office_admin' ? 'selected' : '' ?>>Office Administrator</option>
                     <option value="college_admin" <?= $filter_role === 'college_admin' ? 'selected' : '' ?>>College Administrator</option>
                     <option value="department_admin" <?= $filter_role === 'department_admin' ? 'selected' : '' ?>>Department Administrator</option>
+                    <?php if (is_super_admin()): ?>
+                        <option value="student" <?= $filter_role === 'student' ? 'selected' : '' ?>>Student</option>
+                    <?php endif; ?>
                 </select>
 
                 <select name="status" class="form-select-filter" onchange="this.form.submit()">
@@ -536,6 +605,24 @@ require_once __DIR__ . '/includes/header.php';
                                             <i class="fa-solid fa-circle-xmark"></i> Inactive
                                         </span>
                                     <?php endif; ?>
+                                    <?php if (is_admin_role($u['role'] ?? '') || ($u['role'] ?? '') === 'student'): ?>
+                                        <div style="margin-top: 0.3rem;">
+                                            <?php if (!empty($u['email_verified'])): ?>
+                                                <span class="badge" style="background: #dcfce7; color: #166534; font-size: 0.68rem;">
+                                                    <i class="fa-solid fa-envelope-circle-check"></i> Email Verified
+                                                </span>
+                                            <?php else: ?>
+                                                <span class="badge" style="background: #fff7ed; color: #c2410c; border: 1px solid #fed7aa; font-size: 0.68rem;">
+                                                    <i class="fa-solid fa-envelope"></i> Email Unverified
+                                                </span>
+                                            <?php endif; ?>
+                                            <?php if (($u['role'] ?? '') === 'student' && !empty($u['password_change_requested'])): ?>
+                                                <span class="badge" style="background: #fef3c7; color: #b45309; border: 1px solid #fde68a; font-size: 0.68rem;">
+                                                    <i class="fa-solid fa-key"></i> PW Change Requested
+                                                </span>
+                                            <?php endif; ?>
+                                        </div>
+                                    <?php endif; ?>
                                 </td>
                                 <td>
                                     <span title="<?= h(format_datetime($u['created_at'])) ?>">
@@ -569,10 +656,27 @@ require_once __DIR__ . '/includes/header.php';
                                             <i class="fa-solid fa-pen-to-square"></i> Edit
                                         </button>
 
-                                        <!-- Reset Password Button -->
-                                        <button type="button" class="btn btn-outline btn-sm" onclick="openResetPasswordModal(<?= (int)$u['id'] ?>, <?= h(json_encode($u['name'])) ?>)" title="Reset user password">
-                                            <i class="fa-solid fa-key"></i> Reset Pass
-                                        </button>
+                                        <?php if (is_admin_role($u['role'] ?? '') && empty($u['email_verified'])): ?>
+                                            <form method="POST" action="users.php" style="display:inline;">
+                                                <?= csrf_field() ?>
+                                                <input type="hidden" name="action" value="resend_verification">
+                                                <input type="hidden" name="id" value="<?= (int)$u['id'] ?>">
+                                                <button type="submit" class="btn btn-outline btn-sm" title="Send SMTP email verification link">
+                                                    <i class="fa-solid fa-paper-plane"></i> Verify Email
+                                                </button>
+                                            </form>
+                                        <?php endif; ?>
+
+                                        <!-- Reset / Authorize Password Button -->
+                                        <?php if (($u['role'] ?? '') === 'student' && is_super_admin()): ?>
+                                            <button type="button" class="btn btn-outline btn-sm" style="color: #7c3aed; border-color: #ddd6fe;" onclick="openStudentPwModal(<?= (int)$u['id'] ?>, <?= h(json_encode($u['name'])) ?>)" title="Authorize and set student password">
+                                                <i class="fa-solid fa-key"></i> Set Student Pass
+                                            </button>
+                                        <?php else: ?>
+                                            <button type="button" class="btn btn-outline btn-sm" onclick="openResetPasswordModal(<?= (int)$u['id'] ?>, <?= h(json_encode($u['name'])) ?>)" title="Re-issue pre-generated password via SMTP">
+                                                <i class="fa-solid fa-key"></i> Re-issue Pass
+                                            </button>
+                                        <?php endif; ?>
 
                                         <!-- Activate / Deactivate Toggle Button -->
                                         <?php if ((int)$u['id'] !== (int)$currentUser['id']): ?>
@@ -638,9 +742,11 @@ require_once __DIR__ . '/includes/header.php';
                 </div>
 
                 <div class="form-group" style="margin-bottom: 1rem;">
-                    <label for="add_password" class="form-label">Initial Password <span class="required">*</span></label>
-                    <input type="password" id="add_password" name="password" class="form-input" placeholder="Minimum 6 characters" minlength="6" required>
-                    <div class="form-hint">Password will be securely hashed with bcrypt.</div>
+                    <div style="background: #f0f9ff; border: 1px solid #bae6fd; border-radius: var(--radius-md); padding: 0.75rem 0.9rem; font-size: 0.82rem; color: #0369a1; line-height: 1.5;">
+                        <i class="fa-solid fa-shield-halved"></i>
+                        <strong>Pre-Generated Secure Password &amp; SMTP Verification:</strong>
+                        A random 14-character password will be automatically generated, hashed with bcrypt, and emailed with a verification link to the administrator's registered email address.
+                    </div>
                 </div>
 
                 <?php if ($currentRole === ROLE_COLLEGE_ADMIN): ?>
@@ -898,29 +1004,23 @@ require_once __DIR__ . '/includes/header.php';
 
             <div class="modal-header">
                 <h3 class="modal-title">
-                    <i class="fa-solid fa-key" style="color: var(--warning);"></i> Reset User Password
+                    <i class="fa-solid fa-key" style="color: var(--warning);"></i> Re-issue Pre-Generated Password
                 </h3>
                 <button type="button" class="modal-close" onclick="closeModal('resetPasswordModal')">&times;</button>
             </div>
             <div class="modal-body">
                 <p style="font-size: 0.88rem; margin-bottom: 0.75rem;">
-                    Resetting password for: <strong id="resetUserNameDisplay"></strong>
+                    Re-issuing credentials for: <strong id="resetUserNameDisplay"></strong>
                 </p>
-
-                <div class="form-group">
-                    <label for="new_password" class="form-label">New Password <span class="required">*</span></label>
-                    <input type="password" id="new_password" name="new_password" class="form-input" placeholder="Minimum 6 characters" minlength="6" required>
-                </div>
-
-                <div class="form-group">
-                    <label for="confirm_password" class="form-label">Confirm New Password <span class="required">*</span></label>
-                    <input type="password" id="confirm_password" name="confirm_password" class="form-input" placeholder="Re-type new password" minlength="6" required>
+                <div style="background: #fffbeb; border: 1px solid #fde68a; border-radius: var(--radius-md); padding: 0.85rem; font-size: 0.83rem; color: #92400e; line-height: 1.5;">
+                    <i class="fa-solid fa-envelope-circle-check"></i>
+                    A new cryptographically secure password will be pre-generated, hashed, and sent via SMTP email to this administrator's registered email address. They can change it after signing in with their registered email.
                 </div>
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-outline" onclick="closeModal('resetPasswordModal')">Cancel</button>
                 <button type="submit" class="btn btn-primary">
-                    <i class="fa-solid fa-shield-halved"></i> Update Password
+                    <i class="fa-solid fa-paper-plane"></i> Generate &amp; Email Password
                 </button>
             </div>
         </form>
@@ -960,7 +1060,48 @@ require_once __DIR__ . '/includes/header.php';
     </div>
 </div>
 
+<!-- ====================================================================
+     MODAL 6: AUTHORIZE STUDENT PASSWORD CHANGE (SUPER ADMIN ONLY)
+     ==================================================================== -->
+<div class="modal-overlay" id="studentPwModal">
+    <div class="modal-dialog" style="max-width: 480px;">
+        <form method="POST" action="users.php">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="authorize_student_password">
+            <input type="hidden" name="id" id="student_pw_id">
+
+            <div class="modal-header">
+                <h3 class="modal-title">
+                    <i class="fa-solid fa-key" style="color: #7c3aed;"></i> Authorize Student Password Reset Link
+                </h3>
+                <button type="button" class="modal-close" onclick="closeModal('studentPwModal')">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p style="font-size: 0.88rem; margin-bottom: 0.75rem;">
+                    Authorizing password reset link for student: <strong id="studentPwNameDisplay"></strong>
+                </p>
+                <div style="background: #f0f9ff; border: 1px solid #bae6fd; border-radius: var(--radius-md); padding: 0.85rem; font-size: 0.83rem; color: #0369a1; line-height: 1.5;">
+                    <i class="fa-solid fa-link"></i>
+                    A 24-hour password reset link will be generated and sent via SMTP to the student's registered email address so they can set their own new password securely.
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline" onclick="closeModal('studentPwModal')">Cancel</button>
+                <button type="submit" class="btn btn-primary">
+                    <i class="fa-solid fa-paper-plane"></i> Send Authorized Reset Link
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <script>
+function openStudentPwModal(id, name) {
+    document.getElementById('student_pw_id').value = id;
+    document.getElementById('studentPwNameDisplay').textContent = name;
+    openModal('studentPwModal');
+}
+
 // Dynamically show or hide the Office, College, or Department fields based on selected role
 function toggleUnitFields(mode) {
     const roleEl = document.getElementById(mode + '_role');
@@ -1058,8 +1199,6 @@ function openToggleStatusModal(id, name, action) {
 function openResetPasswordModal(id, name) {
     document.getElementById('reset_id').value = id;
     document.getElementById('resetUserNameDisplay').textContent = name;
-    document.getElementById('new_password').value = '';
-    document.getElementById('confirm_password').value = '';
     openModal('resetPasswordModal');
 }
 

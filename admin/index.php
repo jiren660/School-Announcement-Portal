@@ -39,6 +39,8 @@ $recent_activities = [];
 
 if ($pdo) {
     try {
+        expire_overdue_announcements($pdo);
+
         // 1. Calculate Scope Filter for Queries (Each user only views what they published, Super Admin views all)
         $scopeWhere = "1=1";
         $scopeParams = [];
@@ -130,12 +132,31 @@ if ($pdo) {
     }
 }
 
-// Fetch activity logs if table exists, otherwise empty
+// Fetch activity logs: Super Admin sees overall logs; individual admins see only their own
 $recent_activities = [];
 if ($pdo) {
     try {
-        $stmtAct = $pdo->query("SELECT * FROM activity_logs ORDER BY id DESC LIMIT 5");
-        $recent_activities = $stmtAct->fetchAll();
+        if (is_super_admin()) {
+            $stmtAct = $pdo->query("
+                SELECT al.*, u.name AS user_name
+                FROM activity_logs al
+                LEFT JOIN users u ON al.user_id = u.id
+                ORDER BY al.id DESC
+                LIMIT 5
+            ");
+            $recent_activities = $stmtAct->fetchAll();
+        } else {
+            $stmtAct = $pdo->prepare("
+                SELECT al.*, u.name AS user_name
+                FROM activity_logs al
+                LEFT JOIN users u ON al.user_id = u.id
+                WHERE al.user_id = ?
+                ORDER BY al.id DESC
+                LIMIT 5
+            ");
+            $stmtAct->execute([(int)$currentUser['id']]);
+            $recent_activities = $stmtAct->fetchAll();
+        }
     } catch (Exception $e) {
         $recent_activities = [];
     }
@@ -521,9 +542,11 @@ require_once __DIR__ . '/includes/header.php';
                                                 <a href="edit.php?id=<?= (int)$ann['id'] ?>" class="btn btn-outline btn-sm" style="color: #0284c7; border-color: #bae6fd;" title="Edit Announcement">
                                                     <i class="fa-solid fa-pen-to-square"></i> Edit
                                                 </a>
-                                                <a href="delete.php?id=<?= (int)$ann['id'] ?>" class="btn btn-outline btn-sm" style="color: #dc2626; border-color: #fecaca;" onclick="return confirm('Are you sure you want to delete this announcement?');" title="Delete Announcement">
-                                                    <i class="fa-solid fa-trash"></i> Delete
-                                                </a>
+                                                <?php if ($st !== 'expired'): ?>
+                                                    <a href="delete.php?id=<?= (int)$ann['id'] ?>" class="btn btn-outline btn-sm" style="color: #dc2626; border-color: #fecaca;" onclick="return confirm('Are you sure you want to delete this announcement?');" title="Delete Announcement">
+                                                        <i class="fa-solid fa-trash"></i> Delete
+                                                    </a>
+                                                <?php endif; ?>
                                             <?php endif; ?>
                                         </div>
                                     </td>
@@ -545,9 +568,7 @@ require_once __DIR__ . '/includes/header.php';
                     <i class="fa-solid fa-timeline" style="color: #6366f1;"></i>
                     <h3 class="card-title" style="font-size: 1rem;">Recent Activities</h3>
                 </div>
-                <?php if (is_super_admin()): ?>
-                    <a href="activity_logs.php" class="btn btn-outline btn-sm">Full Log</a>
-                <?php endif; ?>
+                <a href="activity_logs.php" class="btn btn-outline btn-sm">Full Log</a>
             </div>
             <div class="card-body">
                 <?php if (empty($recent_activities)): ?>
@@ -563,8 +584,13 @@ require_once __DIR__ . '/includes/header.php';
                                     <i class="fa-solid fa-bolt"></i>
                                 </div>
                                 <div style="flex: 1; min-width: 0;">
-                                    <div style="font-size: 0.88rem; font-weight: 700; color: #0f172a;"><?= h($act['action'] ?? $act['title'] ?? 'Activity') ?></div>
-                                    <div style="font-size: 0.8rem; color: #64748b; margin-top: 0.15rem; line-height: 1.4;"><?= h($act['details'] ?? $act['desc'] ?? '') ?></div>
+                                    <div style="font-size: 0.88rem; font-weight: 700; color: #0f172a;">
+                                        <?= h(ucwords(str_replace('_', ' ', $act['action'] ?? $act['title'] ?? 'Activity'))) ?>
+                                        <?php if (is_super_admin() && !empty($act['user_name'])): ?>
+                                            <span style="font-weight: 500; color: #64748b; font-size: 0.78rem;">by <?= h($act['user_name']) ?></span>
+                                        <?php endif; ?>
+                                    </div>
+                                    <div style="font-size: 0.8rem; color: #64748b; margin-top: 0.15rem; line-height: 1.4;"><?= h($act['description'] ?? $act['details'] ?? $act['desc'] ?? '') ?></div>
                                     <div style="font-size: 0.72rem; color: #94a3b8; margin-top: 0.2rem;"><?= h(time_ago($act['timestamp'] ?? $act['created_at'] ?? '')) ?></div>
                                 </div>
                             </div>

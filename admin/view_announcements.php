@@ -16,6 +16,86 @@ $activeNav = 'view_announcements.php';
 
 $pdo = get_db();
 
+// Handle Super Admin Expiration Override / Extension
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'extend_expiration') {
+    if (!is_super_admin()) {
+        set_flash('danger', 'Unauthorized. Only Super Administrators can override or extend announcement expiration.');
+    } elseif (!verify_csrf_token()) {
+        set_flash('danger', 'Security validation failed.');
+    } elseif ($pdo) {
+        $annId = (int)($_POST['id'] ?? 0);
+        $mode = trim($_POST['extend_mode'] ?? 'add_2m');
+        $customDate = trim($_POST['custom_expires_at'] ?? '');
+
+        if ($annId <= 0) {
+            set_flash('danger', 'Invalid announcement ID.');
+        } else {
+            try {
+                $curStmt = $pdo->prepare("SELECT id, title, status, expires_at FROM announcements WHERE id = ? LIMIT 1");
+                $curStmt->execute([$annId]);
+                $targetAnn = $curStmt->fetch();
+
+                if (!$targetAnn) {
+                    set_flash('danger', 'Announcement not found.');
+                } else {
+                    $newExpiresAt = null;
+                    $nowTs = time();
+                    $baseTs = (!empty($targetAnn['expires_at']) && strtotime($targetAnn['expires_at']) > $nowTs)
+                        ? strtotime($targetAnn['expires_at'])
+                        : $nowTs;
+
+                    if ($mode === 'never') {
+                        $newExpiresAt = null;
+                    } elseif ($mode === 'add_1m') {
+                        $newExpiresAt = date('Y-m-d H:i:s', strtotime('+1 month', $baseTs));
+                    } elseif ($mode === 'add_2m') {
+                        $newExpiresAt = date('Y-m-d H:i:s', strtotime('+2 months', $baseTs));
+                    } elseif ($mode === 'add_6m') {
+                        $newExpiresAt = date('Y-m-d H:i:s', strtotime('+6 months', $baseTs));
+                    } elseif ($mode === 'custom' && !empty($customDate)) {
+                        $parsed = strtotime($customDate);
+                        if (!$parsed) {
+                            set_flash('danger', 'Invalid custom expiration date provided.');
+                            header('Location: view_announcements.php?' . http_build_query($_GET));
+                            exit;
+                        }
+                        $newExpiresAt = date('Y-m-d H:i:s', $parsed);
+                    } else {
+                        $newExpiresAt = calculate_default_expires_at();
+                    }
+
+                    // Restore expired announcements back to published if new expiration is in the future or never expires
+                    $newStatus = $targetAnn['status'];
+                    if ($newStatus === 'expired' && ($newExpiresAt === null || strtotime($newExpiresAt) > $nowTs)) {
+                        $newStatus = 'published';
+                    } elseif ($newExpiresAt !== null && strtotime($newExpiresAt) <= $nowTs && in_array($newStatus, ['published', 'approved'], true)) {
+                        $newStatus = 'expired';
+                    }
+
+                    $upd = $pdo->prepare("UPDATE announcements SET expires_at = ?, status = ?, updated_at = ? WHERE id = ?");
+                    $upd->execute([$newExpiresAt, $newStatus, date('Y-m-d H:i:s'), $annId]);
+
+                    try {
+                        $desc = 'Super Admin updated expiration for announcement #' . $annId . ' to ' . ($newExpiresAt ?? 'Never Expires');
+                        $pdo->prepare("INSERT INTO activity_logs (user_id, action, description, ip_address, created_at) VALUES (?, 'expiration_override', ?, ?, NOW())")
+                            ->execute([$currentUser['id'], $desc, $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1']);
+                    } catch (Exception $e) {}
+
+                    set_flash('success', 'Expiration updated for "' . h($targetAnn['title']) . '" (' . ($newExpiresAt ? format_datetime($newExpiresAt) : 'Never Expires') . ').');
+                }
+            } catch (PDOException $e) {
+                set_flash('danger', 'Database error updating expiration: ' . $e->getMessage());
+            }
+        }
+    }
+    header('Location: view_announcements.php?' . http_build_query($_GET));
+    exit;
+}
+
+if ($pdo) {
+    expire_overdue_announcements($pdo);
+}
+
 // Search and Filter parameters
 $search = trim($_GET['q'] ?? '');
 $filter_category = trim($_GET['cat'] ?? '');
@@ -35,9 +115,13 @@ if ($pdo) {
         // Base query
         $status_param = trim($_GET['status'] ?? '');
         if ($status_param === 'pending') {
-            $where = ["a.status = 'pending'"];
+            $where = ["a.status IN ('pending', 'pending_approval')"];
         } elseif ($status_param === 'rejected') {
             $where = ["a.status = 'rejected'"];
+        } elseif ($status_param === 'expired') {
+            $where = ["a.status = 'expired'"];
+        } elseif ($status_param === 'all') {
+            $where = ["1=1"];
         } else {
             $where = ["a.status IN ('approved', 'published')"];
         }
@@ -137,6 +221,15 @@ require_once __DIR__ . '/includes/header.php';
                     <input type="text" name="q" class="form-control-search" placeholder="Search by title, author, content..." value="<?= h($search) ?>">
                 </div>
 
+                <!-- Status Filter -->
+                <select name="status" class="form-select-filter" onchange="this.form.submit()">
+                    <option value="published" <?= ($status_param === '' || $status_param === 'published') ? 'selected' : '' ?>>Published / Approved</option>
+                    <option value="expired" <?= $status_param === 'expired' ? 'selected' : '' ?>>Expired</option>
+                    <option value="pending" <?= $status_param === 'pending' ? 'selected' : '' ?>>Pending</option>
+                    <option value="rejected" <?= $status_param === 'rejected' ? 'selected' : '' ?>>Rejected</option>
+                    <option value="all" <?= $status_param === 'all' ? 'selected' : '' ?>>All Statuses</option>
+                </select>
+
                 <!-- Category Filter -->
                 <select name="cat" class="form-select-filter" onchange="this.form.submit()">
                     <option value="">All Categories</option>
@@ -195,8 +288,21 @@ require_once __DIR__ . '/includes/header.php';
                                     <div style="font-weight: 700; color: var(--text-main); font-size: 0.95rem;">
                                         <?= h($ann['title']) ?>
                                     </div>
-                                    <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 0.2rem; display: flex; gap: 0.5rem; align-items: center;">
+                                    <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 0.2rem; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
                                         <span><i class="fa-regular fa-calendar"></i> <?= h(format_datetime($ann['created_at'])) ?></span>
+                                        <?php if (($ann['status'] ?? '') === 'expired'): ?>
+                                            <span class="badge" style="background: #fee2e2; color: #b91c1c; font-size: 0.68rem;">
+                                                <i class="fa-solid fa-hourglass-end"></i> Expired<?= !empty($ann['expires_at']) ? ' (' . h(date('M j, Y', strtotime($ann['expires_at']))) . ')' : '' ?>
+                                            </span>
+                                        <?php elseif (!empty($ann['expires_at'])): ?>
+                                            <span class="badge" style="background: #f1f5f9; color: #475569; font-size: 0.68rem;">
+                                                <i class="fa-solid fa-hourglass-half"></i> Expires: <?= h(date('M j, Y', strtotime($ann['expires_at']))) ?>
+                                            </span>
+                                        <?php else: ?>
+                                            <span class="badge" style="background: #dcfce7; color: #166534; font-size: 0.68rem;">
+                                                <i class="fa-solid fa-infinity"></i> No Expiration
+                                            </span>
+                                        <?php endif; ?>
                                         <?php if (!empty($ann['is_urgent'])): ?>
                                             <span class="badge" style="background: #fee2e2; color: #b91c1c; font-size: 0.68rem;">Urgent</span>
                                         <?php endif; ?>
@@ -255,13 +361,20 @@ require_once __DIR__ . '/includes/header.php';
                                         <button type="button" class="btn btn-outline btn-sm" onclick="viewAnnouncementModal(<?= h(json_encode($ann)) ?>)" title="View Announcement">
                                             <i class="fa-solid fa-eye"></i> View
                                         </button>
+                                        <?php if (is_super_admin()): ?>
+                                            <button type="button" class="btn btn-outline btn-sm" style="color: #7c3aed; border-color: #ddd6fe;" onclick="openExpirationModal(<?= (int)$ann['id'] ?>, <?= h(json_encode($ann['title'])) ?>, <?= h(json_encode($ann['expires_at'] ?? '')) ?>)" title="Extend or Override Expiration">
+                                                <i class="fa-solid fa-hourglass-half"></i> Expiration
+                                            </button>
+                                        <?php endif; ?>
                                         <?php if (can_manage_announcement($currentUser, $ann)): ?>
                                             <a href="edit.php?id=<?= (int)$ann['id'] ?>" class="btn btn-outline btn-sm" style="color: #0284c7; border-color: #bae6fd;" title="Edit Announcement">
                                                 <i class="fa-solid fa-pen-to-square"></i> Edit
                                             </a>
-                                            <a href="delete.php?id=<?= (int)$ann['id'] ?>" class="btn btn-outline btn-sm" style="color: #dc2626; border-color: #fecaca;" onclick="return confirm('Are you sure you want to delete this announcement?');" title="Delete Announcement">
-                                                <i class="fa-solid fa-trash"></i> Delete
-                                            </a>
+                                            <?php if (($ann['status'] ?? '') !== 'expired'): ?>
+                                                <a href="delete.php?id=<?= (int)$ann['id'] ?>" class="btn btn-outline btn-sm" style="color: #dc2626; border-color: #fecaca;" onclick="return confirm('Are you sure you want to delete this announcement?');" title="Delete Announcement">
+                                                    <i class="fa-solid fa-trash"></i> Delete
+                                                </a>
+                                            <?php endif; ?>
                                         <?php endif; ?>
                                     </div>
                                 </td>
@@ -342,7 +455,66 @@ require_once __DIR__ . '/includes/header.php';
     </div>
 </div>
 
+<?php if (is_super_admin()): ?>
+<!-- Super Admin Expiration Override / Extend Modal -->
+<div class="modal-overlay" id="expirationOverrideModal">
+    <div class="modal-dialog" style="max-width: 480px;">
+        <form method="POST" action="view_announcements.php?<?= h(http_build_query($_GET)) ?>">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="extend_expiration">
+            <input type="hidden" name="id" id="exp_ann_id">
+
+            <div class="modal-header">
+                <h3 class="modal-title">
+                    <i class="fa-solid fa-hourglass-half" style="color: #7c3aed;"></i> Override / Extend Expiration
+                </h3>
+                <button type="button" class="modal-close" onclick="closeModal('expirationOverrideModal')">&times;</button>
+            </div>
+            <div class="modal-body">
+                <p style="font-size: 0.88rem; margin-bottom: 0.75rem;">
+                    Announcement: <strong id="exp_ann_title"></strong>
+                </p>
+                <p style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 1rem;">
+                    Current expiration: <strong id="exp_current_display">None</strong>
+                </p>
+
+                <div class="form-group">
+                    <label class="form-label">Expiration Action</label>
+                    <select name="extend_mode" id="exp_mode_select" class="form-control" onchange="document.getElementById('exp_custom_wrap').style.display = (this.value === 'custom') ? 'block' : 'none';">
+                        <option value="add_1m">Extend by +1 Month</option>
+                        <option value="add_2m" selected>Extend by +2 Months (Default Period)</option>
+                        <option value="add_6m">Extend by +6 Months</option>
+                        <option value="custom">Set Custom Expiration Date &amp; Time</option>
+                        <option value="never">Override: Never Expire</option>
+                    </select>
+                </div>
+
+                <div class="form-group" id="exp_custom_wrap" style="display: none;">
+                    <label class="form-label">Custom Expiration Date &amp; Time</label>
+                    <input type="datetime-local" name="custom_expires_at" id="exp_custom_input" class="form-control" value="<?= date('Y-m-d\TH:i', strtotime('+2 months')) ?>">
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-outline" onclick="closeModal('expirationOverrideModal')">Cancel</button>
+                <button type="submit" class="btn btn-primary">
+                    <i class="fa-solid fa-check"></i> Apply Expiration
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+<?php endif; ?>
+
 <script>
+function openExpirationModal(id, title, currentExpiresAt) {
+    document.getElementById('exp_ann_id').value = id;
+    document.getElementById('exp_ann_title').textContent = title || '';
+    document.getElementById('exp_current_display').textContent = currentExpiresAt ? currentExpiresAt : 'No Expiration (Never Expires)';
+    document.getElementById('exp_mode_select').value = 'add_2m';
+    document.getElementById('exp_custom_wrap').style.display = 'none';
+    openModal('expirationOverrideModal');
+}
+
 function viewAnnouncementModal(ann) {
     document.getElementById('modalTitle').textContent = ann.title || '';
     document.getElementById('modalCat').textContent = ann.category || 'General';

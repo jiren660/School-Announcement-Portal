@@ -13,16 +13,17 @@ $assignedUnit = get_user_assigned_unit($currentUser);
 $pendingCount = get_pending_count();
 $activeNav = $activeNav ?? basename($_SERVER['PHP_SELF']);
 $currentQuery = $_SERVER['QUERY_STRING'] ?? '';
+$branding = get_institution_branding('../');
 ?>
 <aside class="admin-sidebar" id="adminSidebar">
     <!-- Brand Header with Official University Logo -->
     <div class="sidebar-brand">
-        <a href="index.php" class="brand-link" title="International State College of the Philippines">
+        <a href="index.php" class="brand-link" title="<?= h($branding['portal_name']) ?>">
             <div class="brand-logo-wrap">
-                <img src="../assets/images/iscp_logo.png" alt="ISCP Official Logo" class="sidebar-logo-img">
+                <img src="<?= h($branding['logo_path']) ?>" alt="Official Logo" class="sidebar-logo-img">
             </div>
             <div class="brand-text">
-                <span class="brand-title">ISCP Portal</span>
+                <span class="brand-title"><?= h($branding['portal_name']) ?></span>
                 <span class="brand-subtitle"><?= h(format_role_label($role)) ?></span>
             </div>
         </a>
@@ -105,6 +106,18 @@ $currentQuery = $_SERVER['QUERY_STRING'] ?? '';
                     </a>
                 </li>
                 <li class="nav-item">
+                    <a href="historical_records.php" class="nav-link <?= $activeNav === 'historical_records.php' ? 'active' : '' ?>">
+                        <i class="fa-solid fa-box-archive nav-icon"></i>
+                        <span class="nav-text">Historical Records</span>
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a href="analytics.php" class="nav-link <?= $activeNav === 'analytics.php' ? 'active' : '' ?>">
+                        <i class="fa-solid fa-chart-line nav-icon"></i>
+                        <span class="nav-text">Analytics Dashboard</span>
+                    </a>
+                </li>
+                <li class="nav-item">
                     <a href="categories.php" class="nav-link <?= $activeNav === 'categories.php' ? 'active' : '' ?>">
                         <i class="fa-solid fa-tags nav-icon"></i>
                         <span class="nav-text">Categories</span>
@@ -175,15 +188,15 @@ $currentQuery = $_SERVER['QUERY_STRING'] ?? '';
                     </a>
                 </li>
                 <li class="nav-item">
-                    <a href="analytics.php" class="nav-link <?= $activeNav === 'analytics.php' ? 'active' : '' ?>">
-                        <i class="fa-solid fa-chart-line nav-icon"></i>
-                        <span class="nav-text">Analytics</span>
-                    </a>
-                </li>
-                <li class="nav-item">
                     <a href="notifications.php" class="nav-link <?= $activeNav === 'notifications.php' ? 'active' : '' ?>">
                         <i class="fa-solid fa-bell nav-icon"></i>
                         <span class="nav-text">Notifications</span>
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a href="activity_logs.php" class="nav-link <?= $activeNav === 'activity_logs.php' ? 'active' : '' ?>">
+                        <i class="fa-solid fa-timeline nav-icon"></i>
+                        <span class="nav-text">My Activity Logs</span>
                     </a>
                 </li>
                 <li class="nav-item">
@@ -238,6 +251,12 @@ $currentQuery = $_SERVER['QUERY_STRING'] ?? '';
                     <a href="notifications.php" class="nav-link <?= $activeNav === 'notifications.php' ? 'active' : '' ?>">
                         <i class="fa-solid fa-bell nav-icon"></i>
                         <span class="nav-text">Notifications</span>
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a href="activity_logs.php" class="nav-link <?= $activeNav === 'activity_logs.php' ? 'active' : '' ?>">
+                        <i class="fa-solid fa-timeline nav-icon"></i>
+                        <span class="nav-text">My Activity Logs</span>
                     </a>
                 </li>
                 <li class="nav-item">
@@ -307,6 +326,12 @@ $currentQuery = $_SERVER['QUERY_STRING'] ?? '';
                     </a>
                 </li>
                 <li class="nav-item">
+                    <a href="activity_logs.php" class="nav-link <?= $activeNav === 'activity_logs.php' ? 'active' : '' ?>">
+                        <i class="fa-solid fa-timeline nav-icon"></i>
+                        <span class="nav-text">My Activity Logs</span>
+                    </a>
+                </li>
+                <li class="nav-item">
                     <a href="profile.php" class="nav-link <?= $activeNav === 'profile.php' ? 'active' : '' ?>">
                         <i class="fa-solid fa-school nav-icon"></i>
                         <span class="nav-text">College Profile</span>
@@ -358,6 +383,12 @@ $currentQuery = $_SERVER['QUERY_STRING'] ?? '';
                     <a href="notifications.php" class="nav-link <?= $activeNav === 'notifications.php' ? 'active' : '' ?>">
                         <i class="fa-solid fa-bell nav-icon"></i>
                         <span class="nav-text">Notifications</span>
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a href="activity_logs.php" class="nav-link <?= $activeNav === 'activity_logs.php' ? 'active' : '' ?>">
+                        <i class="fa-solid fa-timeline nav-icon"></i>
+                        <span class="nav-text">My Activity Logs</span>
                     </a>
                 </li>
                 <li class="nav-item">

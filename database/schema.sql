@@ -16,6 +16,14 @@ CREATE TABLE IF NOT EXISTS `users` (
     `assigned_college` VARCHAR(150) DEFAULT NULL,
     `assigned_office` VARCHAR(150) DEFAULT NULL,
     `assigned_department` VARCHAR(150) DEFAULT NULL,
+    `email_verified` TINYINT(1) NOT NULL DEFAULT 0,
+    `email_verified_at` DATETIME DEFAULT NULL,
+    `verification_token` VARCHAR(128) DEFAULT NULL,
+    `verification_expires_at` DATETIME DEFAULT NULL,
+    `must_change_password` TINYINT(1) NOT NULL DEFAULT 0,
+    `password_reset_token` VARCHAR(128) DEFAULT NULL,
+    `password_reset_expires_at` DATETIME DEFAULT NULL,
+    `password_change_requested` TINYINT(1) NOT NULL DEFAULT 0,
     `status` ENUM('active', 'inactive') NOT NULL DEFAULT 'active',
     `created_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
@@ -42,10 +50,12 @@ CREATE TABLE IF NOT EXISTS `announcements` (
     `image_path` VARCHAR(255) DEFAULT NULL,
     `created_by` INT NOT NULL,
     `author_name` VARCHAR(100) DEFAULT NULL,
-    `status` ENUM('pending', 'approved', 'rejected') NOT NULL DEFAULT 'pending',
+    `status` ENUM('draft', 'pending_approval', 'pending', 'approved', 'published', 'rejected', 'scheduled', 'expired') NOT NULL DEFAULT 'pending',
     `rejection_reason` TEXT DEFAULT NULL,
     `reviewed_by` INT DEFAULT NULL,
     `reviewed_at` DATETIME DEFAULT NULL,
+    `expires_at` DATETIME DEFAULT NULL,
+    `record_year` INT DEFAULT NULL,
     `target_audience` ENUM('All', 'Students', 'Faculty', 'Parents') DEFAULT 'All',
     `is_urgent` TINYINT(1) DEFAULT 0,
     `is_pinned` TINYINT(1) DEFAULT 0,
@@ -121,8 +131,8 @@ ON DUPLICATE KEY UPDATE `name`=VALUES(`name`);
 
 -- Default User:
 -- Super Admin: admin@iscp.edu.ph / AdminPass123!
-INSERT INTO `users` (`id`, `name`, `email`, `password_hash`, `role`, `status`, `created_at`) VALUES
-(1, 'System Administrator', 'admin@iscp.edu.ph', '$2y$12$DmTKME.6btq/BEVsRst01.Hb6PuA7oekF3bdYjzxIXZCgeMGWwUOy', 'super_admin', 'active', NOW())
-ON DUPLICATE KEY UPDATE `password_hash`=VALUES(`password_hash`), `role`='super_admin', `name`=VALUES(`name`);
+INSERT INTO `users` (`id`, `name`, `email`, `password_hash`, `role`, `email_verified`, `email_verified_at`, `status`, `created_at`) VALUES
+(1, 'System Administrator', 'admin@iscp.edu.ph', '$2y$12$DmTKME.6btq/BEVsRst01.Hb6PuA7oekF3bdYjzxIXZCgeMGWwUOy', 'super_admin', 1, NOW(), 'active', NOW())
+ON DUPLICATE KEY UPDATE `password_hash`=VALUES(`password_hash`), `role`='super_admin', `name`=VALUES(`name`), `email_verified`=1;
 
 

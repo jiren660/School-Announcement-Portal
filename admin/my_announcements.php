@@ -36,6 +36,8 @@ $draft_count = 0;
 
 if ($pdo) {
     try {
+        expire_overdue_announcements($pdo);
+
         // Enforce role-based scope: My Announcements strictly shows announcements created by the logged-in user
         $where = ["a.created_by = ?"];
         $params = [$currentUser['id']];

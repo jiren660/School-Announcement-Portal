@@ -72,8 +72,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
                 $ins = $pdo->prepare("
                     INSERT INTO announcements 
-                    (title, slug, summary, content, category, category_id, created_by, author_name, status, is_urgent, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)
+                    (title, slug, summary, content, category, category_id, created_by, author_name, status, is_urgent, record_year, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)
                 ");
                 $now = date('Y-m-d H:i:s');
                 $ins->execute([
@@ -86,11 +86,13 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $currentUser['id'],
                     $author_name,
                     $form_data['is_urgent'],
+                    (int)date('Y'),
                     $now,
                     $now
                 ]);
 
                 $newAnnId = (int)$pdo->lastInsertId();
+                log_activity('announcement_created', 'Submitted announcement for review: "' . $form_data['title'] . '" (#' . $newAnnId . ')', (int)$currentUser['id']);
 
                 // Save multiple uploaded photos if provided
                 if (!empty($_FILES['images']) && !empty($_FILES['images']['name'][0])) {

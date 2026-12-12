@@ -36,6 +36,9 @@ $urgent_alert = null;
 
 if ($is_connected && $pdo) {
     try {
+        // Automatically expire announcements past their expiration period
+        expire_overdue_announcements($pdo);
+
         // Fetch categories
         $cat_stmt = $pdo->query("SELECT * FROM categories ORDER BY id ASC");
         $categories = $cat_stmt->fetchAll();
@@ -65,7 +68,8 @@ if ($is_connected && $pdo) {
             $scopeSql = '1=0';
         }
 
-        // Fetch announcements with category details
+        // Fetch announcements with category details (exclude expired)
+        $nowStr = date('Y-m-d H:i:s');
         $sql = "
             SELECT a.*, 
                    COALESCE(a.reviewed_at, a.created_at) AS published_at,
@@ -75,11 +79,12 @@ if ($is_connected && $pdo) {
             FROM announcements a
             LEFT JOIN categories c ON (a.category_id = c.id OR a.category = c.name)
             WHERE a.status IN ('published', 'approved')
+              AND (a.expires_at IS NULL OR a.expires_at > ?)
               AND {$scopeSql}
             ORDER BY a.is_pinned DESC, a.is_urgent DESC, a.created_at DESC
         ";
         $stmt = $pdo->prepare($sql);
-        $stmt->execute($scopeParams);
+        $stmt->execute(array_merge([$nowStr], $scopeParams));
         $announcements = $stmt->fetchAll();
 
         // Attach multi-photo attachments from announcement_images

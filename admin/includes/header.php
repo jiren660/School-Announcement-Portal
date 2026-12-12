@@ -38,6 +38,7 @@ $flash = get_flash();
     
     <!-- Admin & Portal Stylesheet -->
     <link rel="stylesheet" href="../assets/css/admin.css">
+    <?= get_branding_css_vars() ?>
 
     <style>
         /* Shared Header & Profile Menu Styles */

@@ -146,10 +146,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $reviewer_id = ($status === 'published') ? $currentUser['id'] : null;
                 $reviewed_at = ($status === 'published') ? $now : null;
 
+                // Determine Expiration Period (Default: 2 months; Super Admin can override)
+                $expires_at = null;
+                if ($status === 'published') {
+                    if (is_super_admin()) {
+                        if (!empty($_POST['never_expires'])) {
+                            $expires_at = null;
+                        } elseif (!empty($_POST['expires_at'])) {
+                            $parsedExp = strtotime($_POST['expires_at']);
+                            $expires_at = $parsedExp ? date('Y-m-d H:i:s', $parsedExp) : calculate_default_expires_at($now);
+                        } else {
+                            $expires_at = calculate_default_expires_at($now);
+                        }
+                    } else {
+                        $expires_at = calculate_default_expires_at($now);
+                    }
+                }
+
                 $ins = $pdo->prepare("
                     INSERT INTO announcements 
-                    (title, slug, summary, content, category, category_id, created_by, author_name, publishing_unit, status, reviewed_by, reviewed_at, target_audience, is_urgent, is_pinned, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    (title, slug, summary, content, category, category_id, created_by, author_name, publishing_unit, status, reviewed_by, reviewed_at, expires_at, record_year, target_audience, is_urgent, is_pinned, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ");
                 $ins->execute([
                     $title,
@@ -164,6 +181,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $status,
                     $reviewer_id,
                     $reviewed_at,
+                    $expires_at,
+                    (int)date('Y'),
                     $target_audience,
                     $is_urgent,
                     $is_pinned,
@@ -172,6 +191,8 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 ]);
 
                 $newId = (int)$pdo->lastInsertId();
+                $actName = ($status === 'published') ? 'announcement_published' : 'announcement_created';
+                log_activity($actName, ucfirst($status) . ' announcement: "' . $title . '" (#' . $newId . ')', (int)$currentUser['id']);
 
                 // Save multi-photo attachments if uploaded
                 if (!empty($_FILES['images']) && !empty($_FILES['images']['name'])) {
@@ -449,6 +470,35 @@ require_once __DIR__ . '/includes/header.php';
                         <div class="form-hint">
                             <span>Leave blank to publish or submit immediately.</span>
                         </div>
+                    </div>
+
+                    <!-- Expiration Period -->
+                    <div style="background: #f8fafc; border: 1.5px solid #e2e8f0; border-radius: var(--radius-md); padding: 1rem; margin-bottom: 1.25rem;">
+                        <label class="form-label" style="margin-bottom: 0.5rem;">
+                            <i class="fa-solid fa-hourglass-half" style="color: var(--primary);"></i>
+                            <span>Announcement Expiration Period</span>
+                        </label>
+                        <?php if (is_super_admin()): ?>
+                            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 0.85rem; align-items: center;">
+                                <div>
+                                    <label style="font-size: 0.78rem; font-weight: 600; color: #64748b; display: block; margin-bottom: 0.35rem;">Expires At (Default: <?= get_default_expiration_months() ?> Months)</label>
+                                    <input type="datetime-local" id="expiresAtInput" name="expires_at" class="form-control" value="<?= date('Y-m-d\TH:i', strtotime(calculate_default_expires_at())) ?>">
+                                </div>
+                                <div style="padding-top: 1.15rem;">
+                                    <label style="display: inline-flex; align-items: center; gap: 0.45rem; font-size: 0.84rem; font-weight: 600; color: #0f172a; cursor: pointer;">
+                                        <input type="checkbox" name="never_expires" value="1" onchange="document.getElementById('expiresAtInput').disabled = this.checked;">
+                                        <span>Override: Never Expire</span>
+                                    </label>
+                                </div>
+                            </div>
+                            <div class="form-hint">
+                                <span>As Super Admin, you may customize the expiration date or set it to never expire.</span>
+                            </div>
+                        <?php else: ?>
+                            <div style="font-size: 0.84rem; color: #475569; line-height: 1.5;">
+                                Published announcements automatically expire after <strong><?= get_default_expiration_months() ?> months</strong> from publication. Only the Super Administrator can extend or override this expiration period.
+                            </div>
+                        <?php endif; ?>
                     </div>
 
                     <!-- Prominence Toggles -->

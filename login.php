@@ -9,6 +9,7 @@
 
 session_start();
 require_once __DIR__ . '/config/database.php';
+require_once __DIR__ . '/config/mailer.php';
 require_once __DIR__ . '/admin/includes/auth.php';
 
 // If already logged in, redirect to respective role portal
@@ -28,9 +29,13 @@ if (!empty($_SESSION['user_id']) && !empty($_SESSION['user_role'])) {
 
 $error = '';
 $info = '';
+$unverified_email = '';
 
 if (isset($_GET['registered']) && $_GET['registered'] === '1') {
     $info = 'Student registration successful! You may now sign in using your school email and password.';
+}
+if (isset($_GET['setup']) && $_GET['setup'] === '1') {
+    $info = 'Institution CMS setup and Super Administrator account created! You may now sign in.';
 }
 
 if (isset($_GET['err'])) {
@@ -48,6 +53,17 @@ if (isset($_GET['msg']) && $_GET['msg'] === 'logged_out') {
 }
 
 $pdo = get_db();
+$branding = get_institution_branding();
+
+if ($pdo) {
+    try {
+        $superCount = (int)$pdo->query("SELECT COUNT(*) FROM users WHERE role IN ('super_admin', 'admin')")->fetchColumn();
+        if ($superCount === 0) {
+            header('Location: setup.php');
+            exit;
+        }
+    } catch (Exception $e) {}
+}
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $login_input = trim($_POST['email'] ?? $_POST['username'] ?? '');
@@ -65,14 +81,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
             $stmt = $pdo->prepare("
                 SELECT * FROM users 
-                WHERE LOWER(email) = LOWER(?) OR LOWER(email) = LOWER(?) 
+                WHERE (LOWER(email) = LOWER(?) OR LOWER(email) = LOWER(?))
+                  AND COALESCE(institution_id, 1) = ?
                 LIMIT 1
             ");
-            $stmt->execute([$check_email, $fallback_email]);
+            $stmt->execute([$check_email, $fallback_email, get_current_institution_id()]);
             $user = $stmt->fetch();
 
             if ($user && password_verify($password, $user['password_hash'])) {
-                if ($user['status'] !== 'active') {
+                $isAdminAccount = is_admin_role($user['role'] ?? '');
+                $isStudentAccount = (($user['role'] ?? '') === 'student');
+
+                if ($isAdminAccount && !filter_var($login_input, FILTER_VALIDATE_EMAIL)) {
+                    $error = 'Administrators must sign in using their registered email address.';
+                } elseif (($isAdminAccount || $isStudentAccount) && empty($user['email_verified'])) {
+                    $unverified_email = $user['email'];
+                    $error = 'Your email address is not verified yet. Please verify your email via the link sent to ' . $user['email'] . ' before signing in.';
+                } elseif ($user['status'] !== 'active') {
                     if ($user['status'] === 'pending_approval') {
                         $error = 'Your account registration is awaiting Super Administrator review and approval. Please check back later.';
                     } elseif ($user['status'] === 'rejected') {
@@ -90,11 +115,16 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $_SESSION['assigned_college'] = $user['assigned_college'] ?? null;
                     $_SESSION['assigned_office'] = $user['assigned_office'] ?? null;
                     $_SESSION['assigned_department'] = $user['assigned_department'] ?? null;
+                    $_SESSION['logged_in_with_email'] = (bool)filter_var($login_input, FILTER_VALIDATE_EMAIL);
 
                     // Role-based redirection according to RBAC architecture
                     $admin_roles = ['admin', 'super_admin', 'university_admin', 'office_admin', 'college_admin', 'department_admin'];
                     
                     if (in_array($user['role'], $admin_roles, true)) {
+                        if (!empty($user['must_change_password'])) {
+                            header('Location: admin/profile.php?change_password=1');
+                            exit;
+                        }
                         $redirect = $_SESSION['intended_url'] ?? 'admin/index.php';
                         unset($_SESSION['intended_url']);
                         header('Location: ' . $redirect);
@@ -134,6 +164,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <?= get_branding_css_vars() ?>
     
     <style>
         :root {
@@ -503,29 +534,41 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     </div>
 
     <!-- Subtle Blue Overlay and Muted Background Image -->
-    <div class="portal-bg-layer" aria-hidden="true"></div>
+    <div class="portal-bg-layer" style="background-image: url('<?= h($branding['bg_path']) ?>');" aria-hidden="true"></div>
     <div class="portal-bg-overlay" aria-hidden="true"></div>
 
     <div class="login-wrapper">
         <div class="login-card">
             <!-- Brand & Official University Logo Header -->
+            <?php $branding = get_institution_branding(); ?>
             <div class="login-brand">
-                <div class="login-logo-container" title="International State College of the Philippines">
+                <div class="login-logo-container" title="<?= h($branding['portal_name']) ?>">
                     <img 
-                        src="assets/images/iscp_logo.png" 
-                        alt="International State College of the Philippines Official Logo" 
+                        src="<?= h($branding['logo_path']) ?>" 
+                        alt="<?= h($branding['portal_name']) ?> Official Logo" 
                         class="university-logo-img"
                     >
                 </div>
                 <h1 class="login-title">Portal Sign In</h1>
-                <p class="login-subtitle">International State College of the Philippines</p>
+                <p class="login-subtitle"><?= h($branding['portal_name']) ?></p>
             </div>
 
             <!-- Feedback Alerts -->
             <?php if (!empty($error)): ?>
                 <div class="login-alert login-alert-danger" role="alert">
                     <i class="fa-solid fa-circle-exclamation"></i>
-                    <div><?= h($error) ?></div>
+                    <div>
+                        <?= h($error) ?>
+                        <?php if (!empty($unverified_email)): ?>
+                            <form method="POST" action="verify_email.php" style="margin-top: 0.65rem;">
+                                <input type="hidden" name="action" value="resend">
+                                <input type="hidden" name="email" value="<?= h($unverified_email) ?>">
+                                <button type="submit" style="background: #0284c7; color: #fff; border: none; border-radius: 6px; padding: 0.4rem 0.85rem; font-size: 0.78rem; font-weight: 700; cursor: pointer;">
+                                    <i class="fa-solid fa-paper-plane"></i> Resend Verification Email
+                                </button>
+                            </form>
+                        <?php endif; ?>
+                    </div>
                 </div>
             <?php endif; ?>
 
@@ -603,9 +646,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     <span>Sign In to Portal</span>
                 </button>
 
-                <!-- Student Registration Link -->
-                <div style="margin-top: 1.25rem; text-align: center; font-size: 0.88rem; color: #64748b;">
-                    Are you a student? <a href="register.php" style="color: #0284c7; font-weight: 700; text-decoration: underline;">Create a Student Account</a>
+                <!-- Admin Forgot Password & Student Registration Links -->
+                <div style="margin-top: 1rem; text-align: center; font-size: 0.84rem;">
+                    <a href="forgot_password.php" style="color: var(--primary, #0284c7); font-weight: 600; text-decoration: none;">
+                        <i class="fa-solid fa-key"></i> Forgot Password?
+                    </a>
+                </div>
+                <div style="margin-top: 0.85rem; text-align: center; font-size: 0.88rem; color: #64748b;">
+                    Are you a student? <a href="register.php" style="color: var(--primary, #0284c7); font-weight: 700; text-decoration: underline;">Create a Student Account</a>
                 </div>
             </form>
         </div>

@@ -53,9 +53,17 @@ try {
         exit;
     }
 
+    // 2b. Never permanently delete expired announcements (preserved in Historical Records)
+    if (($ann['status'] ?? '') === 'expired') {
+        set_flash('danger', 'Expired announcements are preserved in Historical Records and cannot be permanently deleted.');
+        header('Location: historical_records.php');
+        exit;
+    }
+
     // 3. Delete Announcement
     $del = $pdo->prepare("DELETE FROM announcements WHERE id = ?");
     $del->execute([$id]);
+    log_activity('announcement_deleted', 'Deleted announcement #' . $id . ': "' . ($ann['title'] ?? '') . '"', (int)$currentUser['id']);
 
     set_flash('success', 'Announcement "' . h($ann['title']) . '" has been permanently removed.');
 } catch (PDOException $e) {

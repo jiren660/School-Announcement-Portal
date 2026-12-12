@@ -11,16 +11,17 @@ if (!defined('STUDENT_INIT')) {
 
 $activeType = $_GET['type'] ?? 'home';
 $currentScript = basename($_SERVER['PHP_SELF']);
+$branding = get_institution_branding('../');
 ?>
 <aside class="admin-sidebar" id="adminSidebar">
     <!-- Brand Header with Official University Logo -->
     <div class="sidebar-brand">
-        <a href="index.php" class="brand-link" title="Student Announcement Portal">
+        <a href="index.php" class="brand-link" title="<?= h($branding['portal_name']) ?>">
             <div class="brand-logo-wrap">
-                <img src="../assets/images/iscp_logo.png" alt="ISCP Official Logo" class="sidebar-logo-img">
+                <img src="<?= h($branding['logo_path']) ?>" alt="Official Logo" class="sidebar-logo-img">
             </div>
             <div class="brand-text">
-                <span class="brand-title">ISCP Student</span>
+                <span class="brand-title"><?= h($branding['portal_name']) ?></span>
                 <span class="brand-subtitle" style="color: #38bdf8;">Announcement Feed</span>
             </div>
         </a>

@@ -39,17 +39,19 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
 
     if ($action === 'approve') {
         try {
+            $now = date('Y-m-d H:i:s');
+            $defaultExpiresAt = calculate_default_expires_at($now);
             $stmt = $pdo->prepare("
                 UPDATE announcements 
                 SET status = 'published',
                     reviewed_by = ?,
                     reviewed_at = ?,
+                    expires_at = COALESCE(expires_at, ?),
                     rejection_reason = NULL,
                     updated_at = ?
                 WHERE id = ? AND status IN ('pending', 'pending_approval')
             ");
-            $now = date('Y-m-d H:i:s');
-            $stmt->execute([$currentUser['id'], $now, $now, $id]);
+            $stmt->execute([$currentUser['id'], $now, $defaultExpiresAt, $now, $id]);
 
             if ($stmt->rowCount() > 0) {
                 // Log approval

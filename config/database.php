@@ -242,6 +242,32 @@ function ensure_schema_exists(PDO $db, string $driver) {
             foreach (['offices', 'colleges', 'departments'] as $tbl) {
                 try { $db->exec("ALTER TABLE {$tbl} ADD COLUMN logo_path TEXT DEFAULT NULL"); } catch (Exception $e) {}
             }
+            $db->exec("
+                CREATE TABLE IF NOT EXISTS system_settings (
+                    setting_key TEXT PRIMARY KEY,
+                    setting_value TEXT DEFAULT NULL,
+                    updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                );
+            ");
+            foreach ([
+                "ALTER TABLE users ADD COLUMN email_verified INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE users ADD COLUMN email_verified_at DATETIME DEFAULT NULL",
+                "ALTER TABLE users ADD COLUMN verification_token TEXT DEFAULT NULL",
+                "ALTER TABLE users ADD COLUMN verification_expires_at DATETIME DEFAULT NULL",
+                "ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE users ADD COLUMN password_reset_token TEXT DEFAULT NULL",
+                "ALTER TABLE users ADD COLUMN password_reset_expires_at DATETIME DEFAULT NULL",
+                "ALTER TABLE users ADD COLUMN password_change_requested INTEGER NOT NULL DEFAULT 0",
+                "ALTER TABLE users ADD COLUMN institution_id INTEGER NOT NULL DEFAULT 1",
+                "ALTER TABLE announcements ADD COLUMN expires_at DATETIME DEFAULT NULL",
+                "ALTER TABLE announcements ADD COLUMN record_year INTEGER DEFAULT NULL",
+                "ALTER TABLE announcements ADD COLUMN institution_id INTEGER NOT NULL DEFAULT 1",
+                "ALTER TABLE offices ADD COLUMN institution_id INTEGER NOT NULL DEFAULT 1",
+                "ALTER TABLE colleges ADD COLUMN institution_id INTEGER NOT NULL DEFAULT 1",
+                "ALTER TABLE departments ADD COLUMN institution_id INTEGER NOT NULL DEFAULT 1",
+            ] as $alterSql) {
+                try { $db->exec($alterSql); } catch (Exception $e) {}
+            }
         } else {
             $db->exec("
                 CREATE TABLE IF NOT EXISTS offices (
@@ -273,12 +299,56 @@ function ensure_schema_exists(PDO $db, string $driver) {
                     status ENUM('active', 'inactive') NOT NULL DEFAULT 'active',
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+                CREATE TABLE IF NOT EXISTS system_settings (
+                    setting_key VARCHAR(100) PRIMARY KEY,
+                    setting_value TEXT DEFAULT NULL,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+                ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
             ");
             foreach (['offices', 'colleges', 'departments'] as $tbl) {
                 try { $db->exec("ALTER TABLE `{$tbl}` ADD COLUMN IF NOT EXISTS `logo_path` VARCHAR(255) DEFAULT NULL"); } catch (Exception $e) {}
             }
             try { $db->exec("ALTER TABLE `departments` ADD COLUMN IF NOT EXISTS `status` ENUM('active', 'inactive') NOT NULL DEFAULT 'active'"); } catch (Exception $e) {}
+            try { $db->exec("ALTER TABLE `users` ADD COLUMN IF NOT EXISTS `email_verified` TINYINT(1) NOT NULL DEFAULT 0"); } catch (Exception $e) {}
+            try { $db->exec("ALTER TABLE `users` ADD COLUMN IF NOT EXISTS `email_verified_at` DATETIME DEFAULT NULL"); } catch (Exception $e) {}
+            try { $db->exec("ALTER TABLE `users` ADD COLUMN IF NOT EXISTS `verification_token` VARCHAR(128) DEFAULT NULL"); } catch (Exception $e) {}
+            try { $db->exec("ALTER TABLE `users` ADD COLUMN IF NOT EXISTS `verification_expires_at` DATETIME DEFAULT NULL"); } catch (Exception $e) {}
+            try { $db->exec("ALTER TABLE `users` ADD COLUMN IF NOT EXISTS `must_change_password` TINYINT(1) NOT NULL DEFAULT 0"); } catch (Exception $e) {}
+            try { $db->exec("ALTER TABLE `users` ADD COLUMN IF NOT EXISTS `password_reset_token` VARCHAR(128) DEFAULT NULL"); } catch (Exception $e) {}
+            try { $db->exec("ALTER TABLE `users` ADD COLUMN IF NOT EXISTS `password_reset_expires_at` DATETIME DEFAULT NULL"); } catch (Exception $e) {}
+            try { $db->exec("ALTER TABLE `users` ADD COLUMN IF NOT EXISTS `password_change_requested` TINYINT(1) NOT NULL DEFAULT 0"); } catch (Exception $e) {}
+            try { $db->exec("ALTER TABLE `users` ADD COLUMN IF NOT EXISTS `institution_id` INT NOT NULL DEFAULT 1"); } catch (Exception $e) {}
+            try { $db->exec("ALTER TABLE `announcements` ADD COLUMN IF NOT EXISTS `expires_at` DATETIME DEFAULT NULL"); } catch (Exception $e) {}
+            try { $db->exec("ALTER TABLE `announcements` ADD COLUMN IF NOT EXISTS `record_year` INT DEFAULT NULL"); } catch (Exception $e) {}
+            try { $db->exec("ALTER TABLE `announcements` ADD COLUMN IF NOT EXISTS `institution_id` INT NOT NULL DEFAULT 1"); } catch (Exception $e) {}
+            try { $db->exec("ALTER TABLE `offices` ADD COLUMN IF NOT EXISTS `institution_id` INT NOT NULL DEFAULT 1"); } catch (Exception $e) {}
+            try { $db->exec("ALTER TABLE `colleges` ADD COLUMN IF NOT EXISTS `institution_id` INT NOT NULL DEFAULT 1"); } catch (Exception $e) {}
+            try { $db->exec("ALTER TABLE `departments` ADD COLUMN IF NOT EXISTS `institution_id` INT NOT NULL DEFAULT 1"); } catch (Exception $e) {}
+            try { $db->exec("ALTER TABLE `announcements` MODIFY COLUMN `status` ENUM('draft', 'pending_approval', 'pending', 'approved', 'published', 'rejected', 'scheduled', 'expired') NOT NULL DEFAULT 'draft'"); } catch (Exception $e) {}
         }
+
+        // Ensure bootstrap Super Admin (id = 1) is marked email_verified so initial setup is not locked out
+        try {
+            $db->exec("UPDATE users SET email_verified = 1, email_verified_at = COALESCE(email_verified_at, created_at) WHERE id = 1 AND role IN ('admin', 'super_admin') AND email_verified = 0");
+        } catch (Exception $e) {}
+
+        // Backfill expires_at for existing published/approved announcements that have none (default 2 months)
+        try {
+            if ($driver === 'sqlite') {
+                $db->exec("UPDATE announcements SET expires_at = datetime(COALESCE(reviewed_at, created_at), '+2 months') WHERE status IN ('published', 'approved') AND expires_at IS NULL");
+                $db->exec("UPDATE announcements SET record_year = CAST(strftime('%Y', COALESCE(created_at, datetime('now'))) AS INTEGER) WHERE record_year IS NULL");
+                $db->exec("CREATE TABLE IF NOT EXISTS email_rate_limits (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL, purpose TEXT NOT NULL, sent_at DATETIME NOT NULL)");
+                $db->exec("CREATE TRIGGER IF NOT EXISTS trg_activity_logs_no_update BEFORE UPDATE ON activity_logs BEGIN SELECT RAISE(ABORT, 'Activity logs are immutable'); END;");
+                $db->exec("CREATE TRIGGER IF NOT EXISTS trg_activity_logs_no_delete BEFORE DELETE ON activity_logs BEGIN SELECT RAISE(ABORT, 'Activity logs are immutable'); END;");
+            } else {
+                $db->exec("UPDATE announcements SET expires_at = DATE_ADD(COALESCE(reviewed_at, created_at), INTERVAL 2 MONTH) WHERE status IN ('published', 'approved') AND expires_at IS NULL");
+                $db->exec("UPDATE announcements SET record_year = YEAR(COALESCE(created_at, NOW())) WHERE record_year IS NULL");
+                $db->exec("CREATE TABLE IF NOT EXISTS email_rate_limits (id INT AUTO_INCREMENT PRIMARY KEY, email VARCHAR(150) NOT NULL, purpose VARCHAR(50) NOT NULL, sent_at DATETIME NOT NULL, INDEX idx_email_purpose (email, purpose, sent_at)) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci");
+                try { $db->exec("CREATE TRIGGER trg_activity_logs_no_update BEFORE UPDATE ON activity_logs FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Activity logs are immutable'"); } catch (Exception $e) {}
+                try { $db->exec("CREATE TRIGGER trg_activity_logs_no_delete BEFORE DELETE ON activity_logs FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'Activity logs are immutable'"); } catch (Exception $e) {}
+            }
+        } catch (Exception $e) {}
 
         // Auto-sync legacy single image_path into announcement_images table so photos never get lost
         try {
@@ -301,22 +371,9 @@ function ensure_schema_exists(PDO $db, string $driver) {
             } catch (Exception $e2) {}
         }
 
-        // Check if admin user exists; if none, seed initial data
-        $stmt = $db->query("SELECT COUNT(*) FROM users");
-        $userCount = (int)$stmt->fetchColumn();
-        if ($userCount === 0) {
-            $admin_hash = password_hash('AdminPass123!', PASSWORD_DEFAULT);
-            $announcer_hash = password_hash('AnnouncerPass123!', PASSWORD_DEFAULT);
-            $now = date('Y-m-d H:i:s');
-
-            $db->prepare("INSERT INTO users (id, name, email, password_hash, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-               ->execute([1, 'System Administrator', 'admin@iscp.edu.ph', $admin_hash, 'admin', 'active', $now]);
-            $db->prepare("INSERT INTO users (id, name, email, password_hash, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-               ->execute([2, 'John Doe (Announcer)', 'announcer@iscp.edu.ph', $announcer_hash, 'announcer', 'active', $now]);
-            $db->prepare("INSERT INTO users (id, name, email, password_hash, role, status, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-               ->execute([3, 'Prof. Maria Santos', 'maria.santos@iscp.edu.ph', $announcer_hash, 'announcer', 'active', $now]);
-            
-            // Seed Categories
+        // Ensure default categories exist (do not auto-seed users so setup.php runs on empty DB)
+        $catCount = (int)$db->query("SELECT COUNT(*) FROM categories")->fetchColumn();
+        if ($catCount === 0) {
             $cats = [
                 [1, 'Urgent Alert', 'urgent-alert', 'danger', 'alert-triangle'],
                 [2, 'Academic Affairs', 'academic-affairs', 'primary', 'book-open'],
@@ -324,115 +381,9 @@ function ensure_schema_exists(PDO $db, string $driver) {
                 [4, 'Student Life', 'student-life', 'warning', 'users'],
                 [5, 'Admissions & Enrollment', 'admissions', 'info', 'file-text'],
             ];
-            foreach ($cats as $c) {
+            foreach ($cats as $cat) {
                 $db->prepare("INSERT INTO categories (id, name, slug, badge_color, icon) VALUES (?, ?, ?, ?, ?)")
-                   ->execute($c);
-            }
-
-            // Seed Sample Announcements
-            $sample_anns = [
-                [
-                    1,
-                    'Suspension of Classes due to Inclement Weather',
-                    'Please be advised that all onsite and online classes are officially suspended today due to heavy rains and localized flooding.',
-                    "In accordance with the advisory issued by the City Disaster Risk Reduction and Management Office (CDRRMO), classes at all levels across all campuses are suspended today.\n\nStudents and faculty members are advised to stay indoors and monitor official communication channels for further updates. Stay safe everyone!",
-                    'Urgent Alert',
-                    1,
-                    2,
-                    'approved',
-                    null,
-                    1,
-                    date('Y-m-d H:i:s', strtotime('-2 days')),
-                    'All',
-                    1,
-                    1,
-                    428,
-                    date('Y-m-d H:i:s', strtotime('-2 days'))
-                ],
-                [
-                    2,
-                    'Midterm Examination Schedule for 1st Semester A.Y. 2026-2027',
-                    'The official exam timetable, permit validation guidelines, and classroom assignments are now available for all departments.',
-                    "The Office of the University Registrar announces that Midterm Examinations will commence starting next Monday.\n\nKey Reminders:\n1. Ensure your Examination Permits are validated before Friday.\n2. Bring your valid Student ID card to each testing room.\n3. Strictly observe the university dress code and code of conduct during exam week.\n\nConsult your respective department chairs for specialized laboratory exam schedules.",
-                    'Academic Affairs',
-                    2,
-                    2,
-                    'approved',
-                    null,
-                    1,
-                    date('Y-m-d H:i:s', strtotime('-1 day')),
-                    'Students',
-                    0,
-                    1,
-                    315,
-                    date('Y-m-d H:i:s', strtotime('-1 day'))
-                ],
-                [
-                    3,
-                    'Annual University Foundation Week & Sports Fest 2026',
-                    'Join us for a week full of sports competitions, academic debates, cultural dances, and the much-awaited University Battle of the Bands!',
-                    "Get ready for our Grand Foundation Celebration! The Supreme Student Council together with the Athletics Office invites all colleges to submit their team rosters for Basketball, Volleyball, Chess, Badminton, and Esports.\n\nRegistration booths are open at the Student Activity Center until Wednesday, 5:00 PM.",
-                    'Campus Events',
-                    3,
-                    3,
-                    'pending',
-                    null,
-                    null,
-                    null,
-                    'All',
-                    0,
-                    0,
-                    0,
-                    date('Y-m-d H:i:s', strtotime('-4 hours'))
-                ],
-                [
-                    4,
-                    'Call for Submissions: University Literary Folio 2026',
-                    'The official university publications office is now accepting poetry, short stories, essays, and digital artwork.',
-                    "We welcome submissions from all bona fide students. Theme for this year: \"Voices of Resilience and Hope\".\n\nSubmission Guidelines:\n- Maximum 2,000 words for prose.\n- High-resolution (300 DPI) for illustrations/photos.\n- Submit before the end of the month.",
-                    'Student Life',
-                    4,
-                    2,
-                    'pending',
-                    null,
-                    null,
-                    null,
-                    'Students',
-                    0,
-                    0,
-                    0,
-                    date('Y-m-d H:i:s', strtotime('-2 hours'))
-                ],
-                [
-                    5,
-                    'Unofficial Off-Campus Gathering & Party',
-                    'Private party happening this Friday night outside school premises.',
-                    'Party with free drinks and live DJ. Note: this is not an official school sanctioned event.',
-                    'Student Life',
-                    4,
-                    3,
-                    'rejected',
-                    'The announcement refers to an unapproved and unofficial commercial event that violates university student handbook guidelines regarding off-campus safety and alcohol.',
-                    1,
-                    date('Y-m-d H:i:s', strtotime('-1 day')),
-                    'Students',
-                    0,
-                    0,
-                    0,
-                    date('Y-m-d H:i:s', strtotime('-3 days'))
-                ]
-            ];
-
-            $insStmt = $db->prepare("
-                INSERT INTO announcements 
-                (id, title, summary, content, category, category_id, created_by, status, rejection_reason, reviewed_by, reviewed_at, target_audience, is_urgent, is_pinned, views_count, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            ");
-            foreach ($sample_anns as $sa) {
-                $insStmt->execute([
-                    $sa[0], $sa[1], $sa[2], $sa[3], $sa[4], $sa[5], $sa[6], $sa[7],
-                    $sa[8], $sa[9], $sa[10], $sa[11], $sa[12], $sa[13], $sa[14], $sa[15], $sa[15]
-                ]);
+                   ->execute($cat);
             }
         }
     } catch (Exception $e) {
@@ -710,4 +661,175 @@ function get_organization_logo(?string $org_name, ?string $default = 'assets/ima
 
     return $logo_cache[$org_name] = $default;
 }
+
+/**
+ * Retrieve a persisted system setting from the database (with static cache)
+ */
+function get_system_setting(string $key, $default = null) {
+    static $settings_cache = [];
+    if (array_key_exists($key, $settings_cache)) {
+        return $settings_cache[$key];
+    }
+    $db = get_db();
+    if ($db) {
+        try {
+            $stmt = $db->prepare("SELECT setting_value FROM system_settings WHERE setting_key = ? LIMIT 1");
+            $stmt->execute([$key]);
+            $val = $stmt->fetchColumn();
+            if ($val !== false && $val !== null) {
+                return $settings_cache[$key] = $val;
+            }
+        } catch (Exception $e) {
+            // Fallback to default
+        }
+    }
+    return $default;
+}
+
+/**
+ * Persist a system setting into the database
+ */
+function set_system_setting(string $key, ?string $value): bool {
+    $db = get_db();
+    if (!$db) return false;
+    try {
+        $driver = $db->getAttribute(PDO::ATTR_DRIVER_NAME);
+        if ($driver === 'sqlite') {
+            $stmt = $db->prepare("INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (?, ?, ?) ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated_at = excluded.updated_at");
+        } else {
+            $stmt = $db->prepare("INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = VALUES(updated_at)");
+        }
+        return $stmt->execute([$key, $value, date('Y-m-d H:i:s')]);
+    } catch (Exception $e) {
+        return false;
+    }
+}
+
+/**
+ * Returns default announcement expiration period in months (default: 2)
+ */
+function get_default_expiration_months(): int {
+    $val = (int)get_system_setting('default_expiration_months', 2);
+    return $val > 0 ? $val : 2;
+}
+
+/**
+ * Computes default expiration datetime (+N months from given date or now)
+ */
+function calculate_default_expires_at(?string $fromDate = null): string {
+    $months = get_default_expiration_months();
+    $base = $fromDate ? strtotime($fromDate) : time();
+    if (!$base) $base = time();
+    return date('Y-m-d H:i:s', strtotime("+{$months} months", $base));
+}
+
+/**
+ * Automatically expires published/approved announcements whose expires_at timestamp has passed.
+ */
+function expire_overdue_announcements(?PDO $db = null): int {
+    $db = $db ?? get_db();
+    if (!$db) return 0;
+    try {
+        $now = date('Y-m-d H:i:s');
+        $stmt = $db->prepare("
+            UPDATE announcements
+            SET status = 'expired', updated_at = ?
+            WHERE status IN ('published', 'approved')
+              AND expires_at IS NOT NULL
+              AND expires_at <= ?
+        ");
+        $stmt->execute([$now, $now]);
+        return $stmt->rowCount();
+    } catch (Exception $e) {
+        return 0;
+    }
+}
+
+/**
+ * Checks whether a given role is an administrative/staff role requiring email verification
+ */
+function is_admin_role(?string $role): bool {
+    return in_array($role, [
+        'super_admin',
+        'admin',
+        'university_admin',
+        'office_admin',
+        'college_admin',
+        'department_admin',
+        'announcer',
+    ], true);
+}
+
+/**
+ * Records an individual user activity log entry.
+ */
+function log_activity(string $action, string $description, ?int $userId = null): void {
+    $db = get_db();
+    if (!$db) return;
+    $uid = $userId ?? (isset($_SESSION['user_id']) ? (int)$_SESSION['user_id'] : null);
+    if (!$uid) return;
+    try {
+        $ip = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
+        $stmt = $db->prepare("INSERT INTO activity_logs (user_id, action, description, ip_address, created_at) VALUES (?, ?, ?, ?, ?)");
+        $stmt->execute([$uid, $action, $description, $ip, date('Y-m-d H:i:s')]);
+    } catch (Exception $e) {
+        // Silently ignore logging failures
+    }
+}
+
+/**
+ * Returns CMS institution branding configuration (logo, name, colors).
+ */
+function get_institution_branding(string $pathPrefix = ''): array {
+    $portalName = trim((string)get_system_setting('portal_name', 'International State College of the Philippines'));
+    $logoRel = trim((string)get_system_setting('brand_logo_path', 'assets/images/iscp_logo.png'));
+    if ($logoRel === '' || !file_exists(dirname(__DIR__) . '/' . ltrim($logoRel, '/'))) {
+        $logoRel = 'assets/images/iscp_logo.png';
+    }
+    $bgRel = trim((string)get_system_setting('brand_bg_path', 'assets/images/iscp_school.jpg'));
+    if ($bgRel === '' || !file_exists(dirname(__DIR__) . '/' . ltrim($bgRel, '/'))) {
+        $bgRel = 'assets/images/iscp_school.jpg';
+    }
+    $primary = trim((string)get_system_setting('brand_primary_color', '#0284c7'));
+    $primaryDark = trim((string)get_system_setting('brand_secondary_color', '#0369a1'));
+    $accent = trim((string)get_system_setting('brand_accent_color', '#38bdf8'));
+    $sidebarBg = trim((string)get_system_setting('brand_sidebar_color', '#025c8d'));
+
+    $validHex = static fn(string $c, string $fallback): string => preg_match('/^#[0-9a-fA-F]{6}$/', $c) ? $c : $fallback;
+
+    return [
+        'portal_name' => $portalName !== '' ? $portalName : 'International State College of the Philippines',
+        'logo_path' => $pathPrefix . ltrim($logoRel, '/'),
+        'raw_logo_path' => ltrim($logoRel, '/'),
+        'bg_path' => $pathPrefix . ltrim($bgRel, '/'),
+        'raw_bg_path' => ltrim($bgRel, '/'),
+        'primary_color' => $validHex($primary, '#0284c7'),
+        'primary_dark' => $validHex($primaryDark, '#0369a1'),
+        'accent_color' => $validHex($accent, '#38bdf8'),
+        'sidebar_bg' => $validHex($sidebarBg, '#025c8d'),
+        'configured' => get_system_setting('branding_configured', '0') === '1',
+    ];
+}
+
+/**
+ * Outputs CSS custom property overrides for CMS institution branding.
+ */
+function get_branding_css_vars(): string {
+    $b = get_institution_branding();
+    $p = htmlspecialchars($b['primary_color'], ENT_QUOTES, 'UTF-8');
+    $pd = htmlspecialchars($b['primary_dark'], ENT_QUOTES, 'UTF-8');
+    $ac = htmlspecialchars($b['accent_color'], ENT_QUOTES, 'UTF-8');
+    $sb = htmlspecialchars($b['sidebar_bg'], ENT_QUOTES, 'UTF-8');
+    return "<style>:root{--primary:{$p};--primary-dark:{$pd};--primary-hover:{$pd};--accent:{$ac};--sidebar-bg:{$sb};--primary-gradient:linear-gradient(135deg,{$p} 0%,{$pd} 100%);}</style>";
+}
+
+/**
+ * Returns the active institution ID for multi-institution data isolation.
+ */
+function get_current_institution_id(): int {
+    $id = (int)($_ENV['INSTITUTION_ID'] ?? get_system_setting('institution_id', 1));
+    return $id > 0 ? $id : 1;
+}
+
+
 

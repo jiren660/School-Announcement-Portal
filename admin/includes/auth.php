@@ -60,11 +60,11 @@ function require_admin(): void {
     $pdo = get_db();
     if ($pdo) {
         try {
-            $stmt = $pdo->prepare("SELECT id, status, role FROM users WHERE id = ?");
+            $stmt = $pdo->prepare("SELECT id, status, role, COALESCE(institution_id, 1) AS institution_id FROM users WHERE id = ?");
             $stmt->execute([$_SESSION['user_id']]);
             $user = $stmt->fetch();
 
-            if (!$user || $user['status'] !== 'active') {
+            if (!$user || $user['status'] !== 'active' || (int)$user['institution_id'] !== get_current_institution_id()) {
                 $_SESSION = [];
                 if (ini_get("session.use_cookies")) {
                     $params = session_get_cookie_params();

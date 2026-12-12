@@ -15,6 +15,7 @@
 
 session_start();
 require_once __DIR__ . '/config/database.php';
+require_once __DIR__ . '/config/mailer.php';
 require_once __DIR__ . '/admin/includes/auth.php';
 
 $is_success_view = (isset($_GET['success']) && $_GET['success'] === '1' && !empty($_SESSION['registration_success']));
@@ -32,6 +33,7 @@ if (!empty($_SESSION['user_id']) && !empty($_SESSION['user_role']) && !$is_succe
 }
 
 $pdo = get_db();
+$branding = get_institution_branding();
 $error = '';
 $form_data = [
     'name' => '',
@@ -114,40 +116,27 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         if ($idCheck->fetch()) {
                             $error = 'An account with School ID Number "' . h($student_id) . '" is already registered.';
                         } else {
-                            // Register student account
+                            // Register student account (inactive until email is verified via SMTP)
                             $password_hash = password_hash($password, PASSWORD_DEFAULT);
                             $insertStmt = $pdo->prepare("
-                                INSERT INTO users (name, email, password_hash, role, assigned_college, assigned_department, student_id, status, created_at)
-                                VALUES (?, ?, ?, 'student', ?, ?, ?, 'active', NOW())
+                                INSERT INTO users (name, email, password_hash, role, assigned_college, assigned_department, student_id, email_verified, status, created_at)
+                                VALUES (?, ?, ?, 'student', ?, ?, ?, 0, 'inactive', NOW())
                             ");
                             $insertStmt->execute([$name, $email, $password_hash, $college, $department, $student_id]);
 
                             $newUserId = (int)$pdo->lastInsertId();
 
-                            // Log registration in activity_logs
-                            try {
-                                $logStmt = $pdo->prepare("
-                                    INSERT INTO activity_logs (user_id, action, details, ip_address, created_at)
-                                    VALUES (?, 'student_register', ?, ?, NOW())
-                                ");
-                                $ip = $_SERVER['REMOTE_ADDR'] ?? '127.0.0.1';
-                                $logStmt->execute([$newUserId, 'Student registered: ' . $name . ' (' . $student_id . ')', $ip]);
-                            } catch (Exception $e) {}
+                            log_activity('student_register', 'Student registered (awaiting email verification): ' . $name . ' (' . $student_id . ')', $newUserId);
 
-                            // Automatically log in the registered student into active session
-                            session_regenerate_id(true);
-                            $_SESSION['user_id'] = $newUserId;
-                            $_SESSION['user_name'] = $name;
-                            $_SESSION['user_email'] = $email;
-                            $_SESSION['user_role'] = 'student';
-                            $_SESSION['assigned_college'] = $college;
-                            $_SESSION['assigned_department'] = $department;
+                            $mailRes = send_student_verification_email($pdo, $newUserId, $name, $email);
                             $_SESSION['registration_success'] = [
                                 'name' => $name,
                                 'email' => $email,
                                 'college' => $college,
                                 'department' => $department,
-                                'student_id' => $student_id
+                                'student_id' => $student_id,
+                                'mail_sent' => $mailRes['success'],
+                                'mail_error' => $mailRes['error'] ?? null,
                             ];
 
                             header('Location: register.php?success=1');
@@ -174,6 +163,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    <?= get_branding_css_vars() ?>
     
     <style>
         :root {
@@ -559,22 +549,23 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     </div>
 
     <!-- Subtle Blue Overlay and Muted Background Image -->
-    <div class="portal-bg-layer" aria-hidden="true"></div>
+    <div class="portal-bg-layer" style="background-image: url('<?= h($branding['bg_path']) ?>');" aria-hidden="true"></div>
     <div class="portal-bg-overlay" aria-hidden="true"></div>
 
     <div class="login-wrapper">
         <div class="login-card">
             <!-- Brand & Official University Logo Header -->
+            <?php $branding = get_institution_branding(); ?>
             <div class="login-brand">
-                <div class="login-logo-container" title="International State College of the Philippines">
+                <div class="login-logo-container" title="<?= h($branding['portal_name']) ?>">
                     <img 
-                        src="assets/images/iscp_logo.png" 
-                        alt="International State College of the Philippines Official Logo" 
+                        src="<?= h($branding['logo_path']) ?>" 
+                        alt="<?= h($branding['portal_name']) ?> Official Logo" 
                         class="university-logo-img"
                     >
                 </div>
                 <h1 class="login-title">Student Registration</h1>
-                <p class="login-subtitle">International State College of the Philippines</p>
+                <p class="login-subtitle"><?= h($branding['portal_name']) ?></p>
             </div>
 
             <!-- Feedback Alert -->
@@ -591,12 +582,22 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         <i class="fa-solid fa-circle-check"></i>
                     </div>
 
-                    <h2 style="font-size: 1.45rem; font-weight: 800; color: #0f172a; margin-bottom: 0.4rem;">Registration Successful!</h2>
-                    <p style="font-size: 0.92rem; color: #475569; margin-bottom: 1.5rem; line-height: 1.5;">
-                        Welcome to the portal, <strong><?= h($regInfo['name'] ?? 'Student') ?></strong>! Your account has been registered and activated.
+                    <h2 style="font-size: 1.45rem; font-weight: 800; color: #0f172a; margin-bottom: 0.4rem;">Verify Your School Email</h2>
+                    <p style="font-size: 0.92rem; color: #475569; margin-bottom: 1.25rem; line-height: 1.5;">
+                        Welcome, <strong><?= h($regInfo['name'] ?? 'Student') ?></strong>! Your registration has been created, and your account will be activated once you verify your email address (<strong><?= h($regInfo['email'] ?? '') ?></strong>).
                     </p>
 
-                    <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: var(--radius-md); padding: 1.1rem 1.25rem; margin-bottom: 1.75rem; text-align: left;">
+                    <?php if (!empty($regInfo['mail_sent'])): ?>
+                        <div style="background: #f0f9ff; border: 1px solid #bae6fd; color: #0369a1; border-radius: 10px; padding: 0.85rem 1rem; margin-bottom: 1.25rem; font-size: 0.85rem;">
+                            <i class="fa-solid fa-envelope-circle-check"></i> A verification link has been sent to your inbox. Please click it to activate your account.
+                        </div>
+                    <?php else: ?>
+                        <div style="background: #fffbeb; border: 1px solid #fde68a; color: #92400e; border-radius: 10px; padding: 0.85rem 1rem; margin-bottom: 1.25rem; font-size: 0.85rem;">
+                            <i class="fa-solid fa-triangle-exclamation"></i> Could not send verification email automatically<?= !empty($regInfo['mail_error']) ? ': ' . h($regInfo['mail_error']) : '.' ?> You can resend it from <a href="verify_email.php" style="font-weight:700;color:#92400e;text-decoration:underline;">Email Verification</a>.
+                        </div>
+                    <?php endif; ?>
+
+                    <div style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: var(--radius-md); padding: 1.1rem 1.25rem; margin-bottom: 1.5rem; text-align: left;">
                         <div style="display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.65rem; font-size: 0.88rem; color: #334155;">
                             <i class="fa-solid fa-graduation-cap" style="color: var(--primary); font-size: 1rem; width: 18px;"></i>
                             <span>College: <strong><?= h($regInfo['college'] ?? '') ?></strong></span>
@@ -611,19 +612,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                         </div>
                     </div>
 
-                    <a href="student/index.php" class="btn-login-submit" style="display: flex; align-items: center; justify-content: center; gap: 0.75rem; text-decoration: none; padding: 1.05rem 1.25rem; font-size: 0.95rem; font-weight: 700; line-height: 1.35; text-align: center; border-radius: var(--radius-md); box-shadow: 0 10px 25px rgba(2, 132, 199, 0.4);">
-                        <i class="fa-solid fa-bullhorn" style="font-size: 1.15rem;"></i>
-                        <span>Click here to view announcements from your colleges and departments</span>
-                        <i class="fa-solid fa-arrow-right"></i>
+                    <a href="login.php" class="btn-login-submit" style="display: flex; align-items: center; justify-content: center; gap: 0.75rem; text-decoration: none; padding: 1.05rem 1.25rem; font-size: 0.95rem; font-weight: 700; line-height: 1.35; text-align: center; border-radius: var(--radius-md);">
+                        <i class="fa-solid fa-arrow-right-to-bracket"></i>
+                        <span>Proceed to Sign In</span>
                     </a>
 
-                    <div style="margin-top: 1.5rem; display: flex; justify-content: center; gap: 1.25rem; font-size: 0.85rem;">
+                    <div style="margin-top: 1.25rem; display: flex; justify-content: center; gap: 1.25rem; font-size: 0.85rem;">
                         <a href="index.php" style="color: #64748b; text-decoration: none; font-weight: 600;">
                             <i class="fa-solid fa-arrow-left"></i> Public Bulletin
                         </a>
                         <span style="color: #cbd5e1;">&bull;</span>
-                        <a href="login.php" style="color: var(--primary); text-decoration: none; font-weight: 600;">
-                            Sign In to Portal
+                        <a href="verify_email.php" style="color: var(--primary); text-decoration: none; font-weight: 600;">
+                            Resend Verification Email
                         </a>
                     </div>
                 </div>

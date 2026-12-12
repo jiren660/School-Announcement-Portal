@@ -8,6 +8,16 @@ $pdo = get_db();
 $is_connected = is_db_connected();
 $db_error = get_db_error();
 
+if ($is_connected && $pdo) {
+    try {
+        $superCount = (int)$pdo->query("SELECT COUNT(*) FROM users WHERE role IN ('super_admin', 'admin')")->fetchColumn();
+        if ($superCount === 0) {
+            header('Location: setup.php');
+            exit;
+        }
+    } catch (Exception $e) {}
+}
+
 $isStudentLoggedIn = (!empty($_SESSION['user_id']) && ($_SESSION['user_role'] ?? '') === 'student');
 $studentName = $_SESSION['user_name'] ?? 'Student';
 $studentCollege = $_SESSION['assigned_college'] ?? '';
@@ -38,6 +48,9 @@ $using_mock_data = false;
 
 if ($is_connected && $pdo) {
     try {
+        // Automatically expire announcements past their expiration period
+        expire_overdue_announcements($pdo);
+
         // Fetch categories
         $cat_stmt = $pdo->query("SELECT * FROM categories ORDER BY id ASC");
         $categories = $cat_stmt->fetchAll();
@@ -86,7 +99,8 @@ if ($is_connected && $pdo) {
             $scopeSql = $officeCondition;
         }
 
-        // Fetch announcements with category details
+        // Fetch announcements with category details (exclude expired)
+        $nowStr = date('Y-m-d H:i:s');
         $sql = "
             SELECT a.*, 
                    COALESCE(a.reviewed_at, a.created_at) AS published_at,
@@ -96,11 +110,12 @@ if ($is_connected && $pdo) {
             FROM announcements a
             LEFT JOIN categories c ON (a.category_id = c.id OR a.category = c.name)
             WHERE a.status IN ('published', 'approved')
+              AND (a.expires_at IS NULL OR a.expires_at > ?)
               AND {$scopeSql}
             ORDER BY a.is_pinned DESC, a.is_urgent DESC, a.created_at DESC
         ";
         $stmt = $pdo->prepare($sql);
-        $stmt->execute($scopeParams);
+        $stmt->execute(array_merge([$nowStr], $scopeParams));
         $announcements = $stmt->fetchAll();
 
         // Attach multi-photo attachments from announcement_images
@@ -153,16 +168,18 @@ $urgent_alert = $urgent_alerts[0] ?? null;
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     <link rel="stylesheet" href="assets/css/style.css">
+    <?= get_branding_css_vars() ?>
 </head>
 <body>
+<?php $branding = get_institution_branding(); ?>
 
     <!-- Top Navigation Bar -->
     <header class="navbar">
         <div class="nav-container">
             <div class="brand-wrapper">
-                <img class="brand-logo" src="assets/images/iscp_logo.png" alt="International State College of the Philippines logo">
+                <img class="brand-logo" src="<?= htmlspecialchars($branding['logo_path']) ?>" alt="<?= htmlspecialchars($branding['portal_name']) ?> logo">
                 <div class="brand-text">
-                    <h1>International State College of the Philippines</h1>
+                    <h1><?= htmlspecialchars($branding['portal_name']) ?></h1>
                     <p>Official Announcement Portal</p>
                 </div>
             </div>

@@ -36,3 +36,30 @@ ALTER TABLE `offices` ADD COLUMN IF NOT EXISTS `logo_path` VARCHAR(255) DEFAULT 
 ALTER TABLE `colleges` ADD COLUMN IF NOT EXISTS `logo_path` VARCHAR(255) DEFAULT NULL;
 ALTER TABLE `departments` ADD COLUMN IF NOT EXISTS `logo_path` VARCHAR(255) DEFAULT NULL;
 ALTER TABLE `departments` ADD COLUMN IF NOT EXISTS `status` ENUM('active', 'inactive') NOT NULL DEFAULT 'active';
+
+-- 9. Admin SMTP Email Verification & Password Enforcement
+ALTER TABLE `users` ADD COLUMN IF NOT EXISTS `email_verified` TINYINT(1) NOT NULL DEFAULT 0;
+ALTER TABLE `users` ADD COLUMN IF NOT EXISTS `email_verified_at` DATETIME DEFAULT NULL;
+ALTER TABLE `users` ADD COLUMN IF NOT EXISTS `verification_token` VARCHAR(128) DEFAULT NULL;
+ALTER TABLE `users` ADD COLUMN IF NOT EXISTS `verification_expires_at` DATETIME DEFAULT NULL;
+ALTER TABLE `users` ADD COLUMN IF NOT EXISTS `must_change_password` TINYINT(1) NOT NULL DEFAULT 0;
+UPDATE `users` SET `email_verified` = 1, `email_verified_at` = COALESCE(`email_verified_at`, `created_at`) WHERE `id` = 1 AND `role` IN ('admin', 'super_admin') AND `email_verified` = 0;
+
+-- 10. Announcement Expiration & System Settings
+ALTER TABLE `announcements` MODIFY COLUMN `status` ENUM('draft', 'pending_approval', 'pending', 'approved', 'published', 'rejected', 'scheduled', 'expired') NOT NULL DEFAULT 'draft';
+ALTER TABLE `announcements` ADD COLUMN IF NOT EXISTS `expires_at` DATETIME DEFAULT NULL;
+UPDATE `announcements` SET `expires_at` = DATE_ADD(COALESCE(`reviewed_at`, `created_at`), INTERVAL 2 MONTH) WHERE `status` IN ('published', 'approved') AND `expires_at` IS NULL;
+
+CREATE TABLE IF NOT EXISTS `system_settings` (
+    `setting_key` VARCHAR(100) PRIMARY KEY,
+    `setting_value` TEXT DEFAULT NULL,
+    `updated_at` TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- 11. Historical Records, Super Admin Recovery & Student Verification
+ALTER TABLE `announcements` ADD COLUMN IF NOT EXISTS `record_year` INT DEFAULT NULL;
+UPDATE `announcements` SET `record_year` = YEAR(COALESCE(`created_at`, NOW())) WHERE `record_year` IS NULL;
+ALTER TABLE `users` ADD COLUMN IF NOT EXISTS `password_reset_token` VARCHAR(128) DEFAULT NULL;
+ALTER TABLE `users` ADD COLUMN IF NOT EXISTS `password_reset_expires_at` DATETIME DEFAULT NULL;
+ALTER TABLE `users` ADD COLUMN IF NOT EXISTS `password_change_requested` TINYINT(1) NOT NULL DEFAULT 0;
+

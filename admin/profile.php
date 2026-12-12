@@ -19,6 +19,19 @@ $activeNav = 'profile.php';
 $pdo = get_db();
 $success_msg = '';
 $error_msg = '';
+$userRow = null;
+
+if ($pdo) {
+    try {
+        $uStmt = $pdo->prepare("SELECT * FROM users WHERE id = ? LIMIT 1");
+        $uStmt->execute([$currentUser['id']]);
+        $userRow = $uStmt->fetch();
+    } catch (Exception $e) {}
+}
+
+$mustChangePw = !empty($userRow['must_change_password']) || isset($_GET['change_password']);
+$emailVerified = !empty($userRow['email_verified']);
+$loggedInWithEmail = !empty($_SESSION['logged_in_with_email']);
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     if (!verify_csrf_token()) {
@@ -27,25 +40,40 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $new_name = trim($_POST['name'] ?? '');
         $current_pw = $_POST['current_password'] ?? '';
         $new_pw = $_POST['new_password'] ?? '';
+        $confirm_pw = $_POST['confirm_password'] ?? '';
 
         if (empty($new_name)) {
             $error_msg = 'Name cannot be empty.';
-        } elseif (!empty($new_pw) && strlen($new_pw) < 6) {
-            $error_msg = 'New password must be at least 6 characters.';
-        } else {
+        } elseif (!empty($new_pw)) {
+            if (!$loggedInWithEmail) {
+                $error_msg = 'Administrators can only change their password after signing in using their registered email address.';
+            } elseif (!$emailVerified) {
+                $error_msg = 'Your email address must be verified via SMTP before you can change your password.';
+            } elseif (empty($current_pw) || !$userRow || !password_verify($current_pw, $userRow['password_hash'])) {
+                $error_msg = 'Your current password is incorrect.';
+            } elseif (strlen($new_pw) < 8) {
+                $error_msg = 'New password must be at least 8 characters.';
+            } elseif ($new_pw !== $confirm_pw) {
+                $error_msg = 'New password and confirmation password do not match.';
+            }
+        }
+
+        if (empty($error_msg)) {
             if ($pdo) {
                 try {
                     if (!empty($new_pw)) {
                         $hash = password_hash($new_pw, PASSWORD_DEFAULT);
-                        $stmt = $pdo->prepare("UPDATE users SET name = ?, password_hash = ? WHERE id = ?");
+                        $stmt = $pdo->prepare("UPDATE users SET name = ?, password_hash = ?, must_change_password = 0 WHERE id = ?");
                         $stmt->execute([$new_name, $hash, $currentUser['id']]);
+                        $mustChangePw = false;
+                        $success_msg = 'Profile and password successfully updated.';
                     } else {
                         $stmt = $pdo->prepare("UPDATE users SET name = ? WHERE id = ?");
                         $stmt->execute([$new_name, $currentUser['id']]);
+                        $success_msg = 'Profile settings successfully updated.';
                     }
                     $_SESSION['user_name'] = $new_name;
                     $currentUser['name'] = $new_name;
-                    $success_msg = 'Profile settings successfully updated.';
                 } catch (PDOException $e) {
                     $error_msg = 'Database error: ' . $e->getMessage();
                 }
@@ -107,13 +135,31 @@ require_once __DIR__ . '/includes/header.php';
                 </div>
 
                 <div style="border-top: 1px solid #e2e8f0; margin: 1.5rem 0 1rem; padding-top: 1rem;">
-                    <h4 style="font-size: 0.95rem; font-weight: 700; color: #0f172a; margin-bottom: 0.75rem;">
+                    <h4 style="font-size: 0.95rem; font-weight: 700; color: #0f172a; margin-bottom: 0.5rem;">
                         <i class="fa-solid fa-key"></i> Change Password
                     </h4>
+                    <?php if ($mustChangePw): ?>
+                        <div class="alert alert-warning" style="margin-bottom: 1rem; background: #fffbeb; border: 1px solid #fde68a; color: #92400e; padding: 0.75rem 1rem; border-radius: 8px; font-size: 0.85rem;">
+                            <i class="fa-solid fa-triangle-exclamation"></i> You signed in with a pre-generated password. Please set your own personal password below.
+                        </div>
+                    <?php endif; ?>
+                    <p style="font-size: 0.8rem; color: #64748b; margin-bottom: 0.85rem;">
+                        Password changes are only permitted after signing in with your verified registered email address.
+                    </p>
                     
                     <div class="form-group">
+                        <label class="form-label">Current Password</label>
+                        <input type="password" name="current_password" class="form-control" placeholder="Enter your current or pre-generated password">
+                    </div>
+
+                    <div class="form-group">
                         <label class="form-label">New Password (Leave blank to keep current)</label>
-                        <input type="password" name="new_password" class="form-control" placeholder="Minimum 6 characters">
+                        <input type="password" name="new_password" class="form-control" placeholder="Minimum 8 characters" minlength="8">
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label">Confirm New Password</label>
+                        <input type="password" name="confirm_password" class="form-control" placeholder="Re-enter new password" minlength="8">
                     </div>
                 </div>
 
