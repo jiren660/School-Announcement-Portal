@@ -458,6 +458,23 @@ if ($pdo) {
 require_once __DIR__ . '/includes/header.php';
 ?>
 
+<style>
+#usersDirectoryTable th,
+#usersDirectoryTable td {
+    padding: 0.9rem 0.9rem;
+}
+#usersDirectoryTable .badge {
+    white-space: nowrap;
+}
+#usersDirectoryTable .action-buttons {
+    display: inline-flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.4rem;
+    flex-wrap: nowrap;
+}
+</style>
+
 <div class="content-card">
     <div class="card-header">
         <div class="card-header-left">
@@ -520,15 +537,14 @@ require_once __DIR__ . '/includes/header.php';
             </div>
         <?php else: ?>
             <div class="table-responsive">
-                <table class="admin-table">
+                <table class="admin-table" id="usersDirectoryTable">
                     <thead>
                         <tr>
-                            <th>User Name</th>
-                            <th>Email Address</th>
-                            <th>Role</th>
+                            <th style="min-width: 240px;">User</th>
+                            <th>Role &amp; Assigned Unit</th>
                             <th>Status</th>
-                            <th>Created Date</th>
-                            <th style="text-align: right; min-width: 250px;">Account Actions</th>
+                            <th style="white-space: nowrap;">Created</th>
+                            <th style="text-align: right;">Actions</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -560,89 +576,88 @@ require_once __DIR__ . '/includes/header.php';
                                     }
                                     ?>
                                     <div style="display: flex; align-items: center; gap: 0.75rem;">
-                                        <div class="avatar-circle" style="background: <?= $avatarBg ?>;">
+                                        <div class="avatar-circle" style="background: <?= $avatarBg ?>; flex-shrink: 0;">
                                             <?= strtoupper(substr($u['name'], 0, 1)) ?>
                                         </div>
-                                        <div>
-                                            <div style="font-weight: 700; color: var(--text-main); font-size: 0.92rem;">
+                                        <div style="min-width: 0;">
+                                            <div style="font-weight: 700; color: var(--text-main); font-size: 0.92rem; line-height: 1.3;">
                                                 <?= h($u['name']) ?>
                                                 <?php if ((int)$u['id'] === (int)$currentUser['id']): ?>
-                                                    <span style="font-size: 0.7rem; color: #0284c7; font-weight: 700;">(You)</span>
+                                                    <span style="font-size: 0.72rem; color: #0284c7; font-weight: 700;">(You)</span>
                                                 <?php endif; ?>
+                                            </div>
+                                            <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 0.12rem; word-break: break-all;">
+                                                <?= h($u['email']) ?>
                                             </div>
                                         </div>
                                     </div>
                                 </td>
                                 <td>
-                                    <span style="font-size: 0.88rem; color: var(--text-muted); font-family: monospace;">
-                                        <?= h($u['email']) ?>
-                                    </span>
+                                    <div style="display: flex; flex-direction: column; align-items: flex-start; gap: 0.3rem;">
+                                        <span class="badge" style="<?= $badgeStyle ?> font-weight: 600; font-size: 0.76rem;">
+                                            <i class="fa-solid <?= $roleIcon ?>"></i>
+                                            <?= h(format_role_label($u['role'])) ?>
+                                        </span>
+                                        <?php if ($u['role'] === 'office_admin' && !empty($u['assigned_office'])): ?>
+                                            <div style="font-size: 0.75rem; color: #0f766e; font-weight: 600;">
+                                                <i class="fa-solid fa-building-columns"></i> <?= h($u['assigned_office']) ?>
+                                            </div>
+                                        <?php elseif ($u['role'] === 'college_admin' && !empty($u['assigned_college'])): ?>
+                                            <div style="font-size: 0.75rem; color: #b45309; font-weight: 600;">
+                                                <i class="fa-solid fa-graduation-cap"></i> <?= h($u['assigned_college']) ?>
+                                            </div>
+                                        <?php elseif ($u['role'] === 'department_admin' && !empty($u['assigned_department'])): ?>
+                                            <div style="font-size: 0.75rem; color: #7e22ce; font-weight: 600;">
+                                                <i class="fa-solid fa-network-wired"></i> <?= h($u['assigned_department']) ?>
+                                            </div>
+                                        <?php endif; ?>
+                                    </div>
                                 </td>
                                 <td>
-                                    <span class="badge" style="<?= $badgeStyle ?> font-weight: 600; font-size: 0.78rem;">
-                                        <i class="fa-solid <?= $roleIcon ?>"></i>
-                                        <?= h(format_role_label($u['role'])) ?>
-                                    </span>
-                                    <?php if ($u['role'] === 'office_admin' && !empty($u['assigned_office'])): ?>
-                                        <div style="font-size: 0.74rem; color: #0284c7; font-weight: 600; margin-top: 0.25rem;">
-                                            <i class="fa-solid fa-building-columns"></i> <?= h($u['assigned_office']) ?>
-                                        </div>
-                                    <?php elseif ($u['role'] === 'college_admin' && !empty($u['assigned_college'])): ?>
-                                        <div style="font-size: 0.74rem; color: #b45309; font-weight: 600; margin-top: 0.25rem;">
-                                            <i class="fa-solid fa-graduation-cap"></i> <?= h($u['assigned_college']) ?>
-                                        </div>
-                                    <?php elseif ($u['role'] === 'department_admin' && !empty($u['assigned_department'])): ?>
-                                        <div style="font-size: 0.74rem; color: #7e22ce; font-weight: 600; margin-top: 0.25rem;">
-                                            <i class="fa-solid fa-network-wired"></i> <?= h($u['assigned_department']) ?>
-                                        </div>
-                                    <?php endif; ?>
-                                </td>
-                                <td>
-                                    <?php if ($u['status'] === 'active'): ?>
-                                        <span class="badge badge-status-active">
-                                            <i class="fa-solid fa-circle-check"></i> Active
-                                        </span>
-                                    <?php elseif ($u['status'] === 'pending_approval'): ?>
-                                        <span class="badge" style="background: #fef3c7; color: #b45309; border: 1px solid #fde68a;">
-                                            <i class="fa-solid fa-clock"></i> Pending Approval
-                                        </span>
-                                    <?php elseif ($u['status'] === 'rejected'): ?>
-                                        <span class="badge" style="background: #fee2e2; color: #991b1b; border: 1px solid #fecaca;">
-                                            <i class="fa-solid fa-circle-xmark"></i> Rejected
-                                        </span>
-                                    <?php else: ?>
-                                        <span class="badge badge-status-inactive">
-                                            <i class="fa-solid fa-circle-xmark"></i> Inactive
-                                        </span>
-                                    <?php endif; ?>
-                                    <?php if (is_admin_role($u['role'] ?? '') || ($u['role'] ?? '') === 'student'): ?>
-                                        <div style="margin-top: 0.3rem;">
+                                    <div style="display: flex; flex-direction: column; align-items: flex-start; gap: 0.3rem;">
+                                        <?php if ($u['status'] === 'active'): ?>
+                                            <span class="badge badge-status-active">
+                                                <i class="fa-solid fa-circle-check"></i> Active
+                                            </span>
+                                        <?php elseif ($u['status'] === 'pending_approval'): ?>
+                                            <span class="badge" style="background: #fef3c7; color: #b45309; border: 1px solid #fde68a;">
+                                                <i class="fa-solid fa-clock"></i> Pending Approval
+                                            </span>
+                                        <?php elseif ($u['status'] === 'rejected'): ?>
+                                            <span class="badge" style="background: #fee2e2; color: #991b1b; border: 1px solid #fecaca;">
+                                                <i class="fa-solid fa-circle-xmark"></i> Rejected
+                                            </span>
+                                        <?php else: ?>
+                                            <span class="badge badge-status-inactive">
+                                                <i class="fa-solid fa-circle-xmark"></i> Inactive
+                                            </span>
+                                        <?php endif; ?>
+                                        <?php if (is_admin_role($u['role'] ?? '') || ($u['role'] ?? '') === 'student'): ?>
                                             <?php if (!empty($u['email_verified'])): ?>
-                                                <span class="badge" style="background: #dcfce7; color: #166534; font-size: 0.68rem;">
+                                                <span class="badge" style="background: #dcfce7; color: #166534; font-size: 0.7rem;">
                                                     <i class="fa-solid fa-envelope-circle-check"></i> Email Verified
                                                 </span>
                                             <?php else: ?>
-                                                <span class="badge" style="background: #fff7ed; color: #c2410c; border: 1px solid #fed7aa; font-size: 0.68rem;">
+                                                <span class="badge" style="background: #fff7ed; color: #c2410c; border: 1px solid #fed7aa; font-size: 0.7rem;">
                                                     <i class="fa-solid fa-envelope"></i> Email Unverified
                                                 </span>
                                             <?php endif; ?>
                                             <?php if (!empty($u['password_change_requested'])): ?>
-                                                <span class="badge" style="background: #fef3c7; color: #b45309; border: 1px solid #fde68a; font-size: 0.68rem;">
+                                                <span class="badge" style="background: #fef3c7; color: #b45309; border: 1px solid #fde68a; font-size: 0.7rem;">
                                                     <i class="fa-solid fa-key"></i> PW Change Requested
                                                 </span>
                                             <?php endif; ?>
-                                        </div>
-                                    <?php endif; ?>
+                                        <?php endif; ?>
+                                    </div>
                                 </td>
-                                <td>
+                                <td style="white-space: nowrap; font-size: 0.85rem; color: var(--text-muted);">
                                     <span title="<?= h(format_datetime($u['created_at'])) ?>">
                                         <?= h(time_ago($u['created_at'])) ?>
                                     </span>
                                 </td>
-                                <td style="text-align: right;">
-                                    <div class="action-buttons" style="justify-content: flex-end;">
+                                <td style="text-align: right; white-space: nowrap;">
+                                    <div class="action-buttons">
                                         <?php if ($u['status'] === 'pending_approval' && is_super_admin()): ?>
-                                            <!-- Super Admin Quick Approve / Reject for Pending Users -->
                                             <form method="POST" action="users.php" style="display:inline;">
                                                 <?= csrf_field() ?>
                                                 <input type="hidden" name="action" value="approve_user">
@@ -672,41 +687,39 @@ require_once __DIR__ . '/includes/header.php';
                                                     <?= csrf_field() ?>
                                                     <input type="hidden" name="action" value="resend_verification">
                                                     <input type="hidden" name="id" value="<?= (int)$u['id'] ?>">
-                                                    <button type="submit" class="btn btn-outline btn-sm" title="Send SMTP email verification link">
-                                                        <i class="fa-solid fa-paper-plane"></i> Verify Email
+                                                    <button type="submit" class="btn-icon" style="color: #0284c7; border-color: #bae6fd; background: #f0f9ff;" title="Send SMTP Email Verification Link">
+                                                        <i class="fa-solid fa-paper-plane"></i>
                                                     </button>
                                                 </form>
                                             <?php endif; ?>
 
                                             <!-- Reset / Authorize Password Button -->
                                             <?php if (($u['role'] ?? '') === 'student'): ?>
-                                                <button type="button" class="btn btn-outline btn-sm" style="color: #7c3aed; border-color: #ddd6fe;" onclick="openStudentPwModal(<?= (int)$u['id'] ?>, <?= h(json_encode($u['name'])) ?>)" title="Authorize and set student password">
-                                                    <i class="fa-solid fa-key"></i> Set Student Pass
+                                                <button type="button" class="btn-icon" style="color: #7c3aed; border-color: #ddd6fe; background: #faf5ff;" onclick="openStudentPwModal(<?= (int)$u['id'] ?>, <?= h(json_encode($u['name'])) ?>)" title="Authorize &amp; Set Student Password">
+                                                    <i class="fa-solid fa-key"></i>
                                                 </button>
                                             <?php else: ?>
-                                                <button type="button" class="btn btn-outline btn-sm" onclick="openResetPasswordModal(<?= (int)$u['id'] ?>, <?= h(json_encode($u['name'])) ?>)" title="Re-issue pre-generated password via SMTP">
-                                                    <i class="fa-solid fa-key"></i> Re-issue Pass
+                                                <button type="button" class="btn-icon" style="color: #d97706; border-color: #fde68a; background: #fffbeb;" onclick="openResetPasswordModal(<?= (int)$u['id'] ?>, <?= h(json_encode($u['name'])) ?>)" title="Re-issue Pre-generated Password via SMTP">
+                                                    <i class="fa-solid fa-key"></i>
                                                 </button>
                                             <?php endif; ?>
 
-                                            <!-- Activate / Deactivate Toggle Button -->
+                                            <!-- Activate / Deactivate / Delete Buttons -->
                                             <?php if ((int)$u['id'] !== (int)$currentUser['id']): ?>
                                                 <?php if ($u['status'] === 'active'): ?>
-                                                    <button type="button" class="btn btn-outline-danger btn-sm" onclick="openToggleStatusModal(<?= (int)$u['id'] ?>, <?= h(json_encode($u['name'])) ?>, 'deactivate')" title="Deactivate user">
-                                                        <i class="fa-solid fa-user-slash"></i> Deactivate
+                                                    <button type="button" class="btn-icon" style="color: #dc2626; border-color: #fecaca; background: #fef2f2;" onclick="openToggleStatusModal(<?= (int)$u['id'] ?>, <?= h(json_encode($u['name'])) ?>, 'deactivate')" title="Deactivate User">
+                                                        <i class="fa-solid fa-user-slash"></i>
                                                     </button>
                                                 <?php elseif ($u['status'] === 'inactive'): ?>
-                                                    <button type="button" class="btn btn-success btn-sm" onclick="openToggleStatusModal(<?= (int)$u['id'] ?>, <?= h(json_encode($u['name'])) ?>, 'activate')" title="Activate user">
-                                                        <i class="fa-solid fa-user-check"></i> Activate
+                                                    <button type="button" class="btn-icon" style="color: #059669; border-color: #a7f3d0; background: #ecfdf5;" onclick="openToggleStatusModal(<?= (int)$u['id'] ?>, <?= h(json_encode($u['name'])) ?>, 'activate')" title="Activate User">
+                                                        <i class="fa-solid fa-user-check"></i>
                                                     </button>
-                                                    <!-- Delete button: only available when account is deactivated -->
-                                                    <button type="button" class="btn btn-outline-danger btn-sm" onclick="openDeleteUserModal(<?= (int)$u['id'] ?>, <?= h(json_encode($u['name'])) ?>)" title="Permanently delete deactivated user">
-                                                        <i class="fa-solid fa-trash"></i> Delete
+                                                    <button type="button" class="btn-icon" style="color: #dc2626; border-color: #fecaca; background: #fef2f2;" onclick="openDeleteUserModal(<?= (int)$u['id'] ?>, <?= h(json_encode($u['name'])) ?>)" title="Permanently Delete Deactivated User">
+                                                        <i class="fa-solid fa-trash"></i>
                                                     </button>
                                                 <?php elseif ($u['status'] === 'rejected'): ?>
-                                                    <!-- Delete button for rejected registration -->
-                                                    <button type="button" class="btn btn-outline-danger btn-sm" onclick="openDeleteUserModal(<?= (int)$u['id'] ?>, <?= h(json_encode($u['name'])) ?>)" title="Permanently delete rejected registration">
-                                                        <i class="fa-solid fa-trash"></i> Delete
+                                                    <button type="button" class="btn-icon" style="color: #dc2626; border-color: #fecaca; background: #fef2f2;" onclick="openDeleteUserModal(<?= (int)$u['id'] ?>, <?= h(json_encode($u['name'])) ?>)" title="Permanently Delete Rejected Registration">
+                                                        <i class="fa-solid fa-trash"></i>
                                                     </button>
                                                 <?php endif; ?>
                                             <?php endif; ?>

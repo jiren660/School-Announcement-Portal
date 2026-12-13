@@ -99,6 +99,7 @@ if ($pdo) {
 // Search and Filter parameters
 $search = trim($_GET['q'] ?? '');
 $filter_category = trim($_GET['cat'] ?? '');
+$filter_audience = trim($_GET['audience'] ?? '');
 $page = max(1, (int)($_GET['page'] ?? 1));
 $per_page = 8;
 $offset = ($page - 1) * $per_page;
@@ -110,7 +111,7 @@ $total_count = 0;
 if ($pdo) {
     try {
         // Fetch categories for the filter dropdown
-        $categories = $pdo->query("SELECT DISTINCT category FROM announcements WHERE status = 'approved' AND category IS NOT NULL ORDER BY category ASC")->fetchAll(PDO::FETCH_COLUMN);
+        $categories = $pdo->query("SELECT DISTINCT category FROM announcements WHERE status IN ('approved', 'published') AND category IS NOT NULL ORDER BY category ASC")->fetchAll(PDO::FETCH_COLUMN);
         
         // Base query
         $status_param = trim($_GET['status'] ?? '');
@@ -138,6 +139,11 @@ if ($pdo) {
         if (!empty($filter_category)) {
             $where[] = "a.category = ?";
             $params[] = $filter_category;
+        }
+
+        if (!empty($filter_audience) && in_array($filter_audience, ['All', 'Students', 'Faculty', 'Parents'], true)) {
+            $where[] = "a.target_audience = ?";
+            $params[] = $filter_audience;
         }
 
         if (!is_super_admin()) {
@@ -193,15 +199,55 @@ if ($pdo) {
 }
 
 $total_pages = ceil($total_count / $per_page);
+$status_param = $status_param ?? trim($_GET['status'] ?? '');
+$hasActiveFilters = (!empty($search) || !empty($filter_category) || !empty($filter_audience) || (!empty($status_param) && $status_param !== 'published'));
+$cardHeadingMap = [
+    'all' => ['All Announcements', 'fa-bullhorn', 'var(--primary)'],
+    'pending' => ['Pending Announcements', 'fa-clock-rotate-left', '#d97706'],
+    'expired' => ['Expired Announcements', 'fa-hourglass-end', '#dc2626'],
+    'rejected' => ['Rejected Announcements', 'fa-circle-xmark', '#dc2626'],
+];
+$cardHeaderMeta = $cardHeadingMap[$status_param] ?? ['Approved Announcements', 'fa-circle-check', 'var(--success)'];
 
 require_once __DIR__ . '/includes/header.php';
 ?>
 
+<style>
+#approvedAnnouncementsTable th,
+#approvedAnnouncementsTable td {
+    padding: 0.9rem 0.85rem;
+}
+#approvedAnnouncementsTable .ann-title-link {
+    font-weight: 700;
+    color: var(--text-main);
+    font-size: 0.94rem;
+    line-height: 1.38;
+    cursor: pointer;
+    transition: color 0.15s ease;
+}
+#approvedAnnouncementsTable .ann-title-link:hover {
+    color: var(--primary);
+}
+.audience-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.2rem 0.55rem;
+    border-radius: var(--radius-full);
+    font-size: 0.72rem;
+    font-weight: 700;
+    background: #eff6ff;
+    color: #1d4ed8;
+    border: 1px solid #dbeafe;
+    white-space: nowrap;
+}
+</style>
+
 <div class="content-card">
     <div class="card-header">
         <div class="card-header-left">
-            <i class="fa-solid fa-circle-check" style="color: var(--success); font-size: 1.25rem;"></i>
-            <h2 class="card-title">Approved Announcements</h2>
+            <i class="fa-solid <?= $cardHeaderMeta[1] ?>" style="color: <?= $cardHeaderMeta[2] ?>; font-size: 1.25rem;"></i>
+            <h2 class="card-title"><?= h($cardHeaderMeta[0]) ?></h2>
             <span class="card-count-badge"><?= $total_count ?> total</span>
         </div>
         <div class="card-header-right">
@@ -216,13 +262,13 @@ require_once __DIR__ . '/includes/header.php';
         <form method="GET" action="view_announcements.php" class="toolbar-bar">
             <div class="toolbar-filters">
                 <!-- Search Input -->
-                <div class="search-input-group">
+                <div class="search-input-group" style="min-width: 220px;">
                     <i class="fa-solid fa-magnifying-glass"></i>
                     <input type="text" name="q" class="form-control-search" placeholder="Search by title, author, content..." value="<?= h($search) ?>">
                 </div>
 
                 <!-- Status Filter -->
-                <select name="status" class="form-select-filter" onchange="this.form.submit()">
+                <select name="status" class="form-select-filter" onchange="this.form.submit()" aria-label="Filter by status">
                     <option value="published" <?= ($status_param === '' || $status_param === 'published') ? 'selected' : '' ?>>Published / Approved</option>
                     <option value="expired" <?= $status_param === 'expired' ? 'selected' : '' ?>>Expired</option>
                     <option value="pending" <?= $status_param === 'pending' ? 'selected' : '' ?>>Pending</option>
@@ -231,7 +277,7 @@ require_once __DIR__ . '/includes/header.php';
                 </select>
 
                 <!-- Category Filter -->
-                <select name="cat" class="form-select-filter" onchange="this.form.submit()">
+                <select name="cat" class="form-select-filter" onchange="this.form.submit()" aria-label="Filter by category">
                     <option value="">All Categories</option>
                     <?php foreach ($categories as $cat): ?>
                         <option value="<?= h($cat) ?>" <?= $filter_category === $cat ? 'selected' : '' ?>>
@@ -240,11 +286,20 @@ require_once __DIR__ . '/includes/header.php';
                     <?php endforeach; ?>
                 </select>
 
+                <!-- Target Audience Filter -->
+                <select name="audience" class="form-select-filter" onchange="this.form.submit()" aria-label="Filter by target audience">
+                    <option value="">All Audiences</option>
+                    <option value="All" <?= $filter_audience === 'All' ? 'selected' : '' ?>>All Campus Members</option>
+                    <option value="Students" <?= $filter_audience === 'Students' ? 'selected' : '' ?>>Students Only</option>
+                    <option value="Faculty" <?= $filter_audience === 'Faculty' ? 'selected' : '' ?>>Faculty &amp; Staff</option>
+                    <option value="Parents" <?= $filter_audience === 'Parents' ? 'selected' : '' ?>>Parents &amp; Guardians</option>
+                </select>
+
                 <button type="submit" class="btn btn-primary btn-sm">
                     <i class="fa-solid fa-filter"></i> Filter
                 </button>
 
-                <?php if (!empty($search) || !empty($filter_category)): ?>
+                <?php if ($hasActiveFilters): ?>
                     <a href="view_announcements.php" class="btn btn-outline btn-sm" title="Clear filters">
                         <i class="fa-solid fa-rotate-left"></i> Reset
                     </a>
@@ -258,11 +313,11 @@ require_once __DIR__ . '/includes/header.php';
                 <div class="empty-state-icon">
                     <i class="fa-solid fa-file-magnifying-glass"></i>
                 </div>
-                <h3 class="empty-state-title">No approved announcements found</h3>
+                <h3 class="empty-state-title">No announcements found</h3>
                 <p class="empty-state-desc">
-                    <?= (!empty($search) || !empty($filter_category)) ? 'No results matched your search or category filter. Try clearing the filters.' : 'There are currently no approved announcements.' ?>
+                    <?= $hasActiveFilters ? 'No results matched your search or filter selection. Try clearing the filters.' : 'There are currently no announcements matching this status.' ?>
                 </p>
-                <?php if (!empty($search) || !empty($filter_category)): ?>
+                <?php if ($hasActiveFilters): ?>
                     <div style="margin-top: 1rem;">
                         <a href="view_announcements.php" class="btn btn-outline btn-sm">Clear All Filters</a>
                     </div>
@@ -273,34 +328,51 @@ require_once __DIR__ . '/includes/header.php';
                 <table class="admin-table" id="approvedAnnouncementsTable">
                     <thead>
                         <tr>
-                            <th>Announcement</th>
-                            <th>Category</th>
-                            <th>Author (Announcer)</th>
-                            <th>Reviewed By</th>
-                            <th>Views</th>
-                            <th style="text-align: right;">Action</th>
+                            <th style="min-width: 260px;">Announcement</th>
+                            <th>Category &amp; Audience</th>
+                            <th>Author &amp; Review</th>
+                            <th style="text-align: center;">Views</th>
+                            <th style="text-align: right;">Actions</th>
                         </tr>
                     </thead>
                     <tbody>
                         <?php foreach ($announcements as $ann): ?>
+                            <?php
+                            $aud = trim((string)($ann['target_audience'] ?? 'All'));
+                            if ($aud === '') $aud = 'All';
+                            $audLabels = [
+                                'All' => ['All Campus', 'fa-users', '#eff6ff', '#1d4ed8', '#dbeafe'],
+                                'Students' => ['Students', 'fa-user-graduate', '#ecfeff', '#0e7490', '#cffafe'],
+                                'Faculty' => ['Faculty & Staff', 'fa-chalkboard-user', '#f5f3ff', '#6d28d9', '#ede9fe'],
+                                'Parents' => ['Parents', 'fa-people-roof', '#fffbeb', '#b45309', '#fde68a'],
+                            ];
+                            $audMeta = $audLabels[$aud] ?? [$aud, 'fa-users', '#f1f5f9', '#334155', '#e2e8f0'];
+                            ?>
                             <tr>
                                 <td>
-                                    <div style="font-weight: 700; color: var(--text-main); font-size: 0.95rem;">
+                                    <div class="ann-title-link" onclick="viewAnnouncementModal(<?= h(json_encode($ann)) ?>)">
                                         <?= h($ann['title']) ?>
                                     </div>
-                                    <div style="font-size: 0.8rem; color: var(--text-muted); margin-top: 0.2rem; display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap;">
-                                        <span><i class="fa-regular fa-calendar"></i> <?= h(format_datetime($ann['created_at'])) ?></span>
+                                    <div style="font-size: 0.78rem; color: var(--text-muted); margin-top: 0.35rem; display: flex; gap: 0.4rem; align-items: center; flex-wrap: wrap;">
+                                        <span><i class="fa-regular fa-calendar"></i> <?= h(date('M j, Y · g:i A', strtotime($ann['created_at']))) ?></span>
+                                        <?php if ($status_param === 'all'): ?>
+                                            <?php
+                                            $st = $ann['status'] ?? 'pending';
+                                            $stBadge = ($st === 'published' || $st === 'approved') ? 'badge-status-approved' : (($st === 'rejected' || $st === 'expired') ? 'badge-status-rejected' : 'badge-status-pending');
+                                            ?>
+                                            <span class="badge <?= $stBadge ?>" style="font-size: 0.68rem;"><?= h(ucwords(str_replace('_', ' ', $st))) ?></span>
+                                        <?php endif; ?>
                                         <?php if (($ann['status'] ?? '') === 'expired'): ?>
                                             <span class="badge" style="background: #fee2e2; color: #b91c1c; font-size: 0.68rem;">
                                                 <i class="fa-solid fa-hourglass-end"></i> Expired<?= !empty($ann['expires_at']) ? ' (' . h(date('M j, Y', strtotime($ann['expires_at']))) . ')' : '' ?>
                                             </span>
                                         <?php elseif (!empty($ann['expires_at'])): ?>
                                             <span class="badge" style="background: #f1f5f9; color: #475569; font-size: 0.68rem;">
-                                                <i class="fa-solid fa-hourglass-half"></i> Expires: <?= h(date('M j, Y', strtotime($ann['expires_at']))) ?>
+                                                <i class="fa-solid fa-hourglass-half"></i> Exp: <?= h(date('M j, Y', strtotime($ann['expires_at']))) ?>
                                             </span>
                                         <?php else: ?>
                                             <span class="badge" style="background: #dcfce7; color: #166534; font-size: 0.68rem;">
-                                                <i class="fa-solid fa-infinity"></i> No Expiration
+                                                <i class="fa-solid fa-infinity"></i> No Expiry
                                             </span>
                                         <?php endif; ?>
                                         <?php if (!empty($ann['is_urgent'])): ?>
@@ -312,49 +384,49 @@ require_once __DIR__ . '/includes/header.php';
                                     </div>
                                 </td>
                                 <td>
-                                    <span class="category-pill"><?= h($ann['category'] ?? 'General') ?></span>
+                                    <div style="display: flex; flex-direction: column; align-items: flex-start; gap: 0.35rem;">
+                                        <span class="category-pill" style="white-space: nowrap;"><?= h($ann['category'] ?? 'General') ?></span>
+                                        <span class="audience-pill" style="background: <?= $audMeta[2] ?>; color: <?= $audMeta[3] ?>; border-color: <?= $audMeta[4] ?>;">
+                                            <i class="fa-solid <?= $audMeta[1] ?>"></i> <?= h($audMeta[0]) ?>
+                                        </span>
+                                    </div>
                                 </td>
                                 <td>
                                     <?php 
                                     $isAuthorMe = ((int)($ann['created_by'] ?? 0) === (int)$currentUser['id']) ||
                                                   (!empty($ann['author_email']) && strcasecmp($ann['author_email'], $currentUser['email'] ?? '') === 0);
-                                    ?>
-                                    <?php if ($isAuthorMe): ?>
-                                        <div style="font-weight: 700; color: #0284c7; display: flex; align-items: center; gap: 0.35rem;">
-                                            <i class="fa-solid fa-user-check"></i> You
-                                        </div>
-                                        <div style="font-size: 0.78rem; color: var(--text-muted);"><?= h($currentUser['email'] ?? $ann['author_email'] ?? '') ?></div>
-                                    <?php else: ?>
-                                        <div style="font-weight: 600;"><?= h($ann['author_name'] ?? 'Announcer') ?></div>
-                                        <div style="font-size: 0.78rem; color: var(--text-muted);"><?= h($ann['author_email'] ?? '') ?></div>
-                                    <?php endif; ?>
-                                </td>
-                                <td>
-                                    <?php
                                     $isReviewerMe = ((int)($ann['reviewed_by'] ?? 0) === (int)$currentUser['id']) || 
                                                     ($isAuthorMe && empty($ann['reviewed_by'])) ||
                                                     (is_super_admin() && !empty($ann['reviewed_by']) && (int)$ann['reviewed_by'] === (int)$currentUser['id']);
                                     ?>
-                                    <?php if ($isReviewerMe): ?>
-                                        <div style="font-weight: 700; color: #0284c7; display: flex; align-items: center; gap: 0.35rem;">
-                                            <i class="fa-solid fa-shield-check"></i> You
+                                    <div style="display: flex; flex-direction: column; gap: 0.2rem;">
+                                        <?php if ($isAuthorMe): ?>
+                                            <div style="font-weight: 700; color: #0284c7; font-size: 0.86rem; display: flex; align-items: center; gap: 0.35rem;">
+                                                <i class="fa-solid fa-user-check"></i> You
+                                            </div>
+                                        <?php else: ?>
+                                            <div style="font-weight: 600; font-size: 0.86rem; color: var(--text-main);"><?= h($ann['author_name'] ?? 'Announcer') ?></div>
+                                        <?php endif; ?>
+                                        <?php if (!empty($ann['publishing_unit'])): ?>
+                                            <div style="font-size: 0.74rem; color: var(--text-muted); max-width: 210px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="<?= h($ann['publishing_unit']) ?>">
+                                                <?= h($ann['publishing_unit']) ?>
+                                            </div>
+                                        <?php elseif (!empty($ann['author_email'])): ?>
+                                            <div style="font-size: 0.74rem; color: var(--text-muted);"><?= h($ann['author_email']) ?></div>
+                                        <?php endif; ?>
+                                        <div style="font-size: 0.72rem; color: #64748b; display: flex; align-items: center; gap: 0.3rem; margin-top: 0.1rem;">
+                                            <i class="fa-solid fa-circle-check" style="color: #059669;"></i>
+                                            <span>
+                                                <?= $isReviewerMe ? 'Approved by You' : ('Reviewed by ' . h($ann['reviewer_name'] ?? 'Admin')) ?>
+                                                <?= !empty($ann['reviewed_at']) ? ' · ' . h(time_ago($ann['reviewed_at'])) : '' ?>
+                                            </span>
                                         </div>
-                                        <div style="font-size: 0.75rem; color: var(--text-muted);">
-                                            <?= !empty($ann['reviewed_at']) ? h(time_ago($ann['reviewed_at'])) : 'Published' ?>
-                                        </div>
-                                    <?php else: ?>
-                                        <div style="font-weight: 500; color: #0f172a;">
-                                            <?= h($ann['reviewer_name'] ?? 'Administrator') ?>
-                                        </div>
-                                        <div style="font-size: 0.75rem; color: var(--text-muted);">
-                                            <?= !empty($ann['reviewed_at']) ? h(time_ago($ann['reviewed_at'])) : 'Auto-Approved' ?>
-                                        </div>
-                                    <?php endif; ?>
-                                </td>
-                                <td>
-                                    <div style="font-size: 0.82rem; color: var(--text-muted); font-weight: 600;">
-                                        <i class="fa-regular fa-eye"></i> <?= number_format($ann['views_count'] ?? 0) ?> views
                                     </div>
+                                </td>
+                                <td style="text-align: center; white-space: nowrap;">
+                                    <span style="display: inline-flex; align-items: center; gap: 0.35rem; font-size: 0.84rem; color: var(--text-muted); font-weight: 600;">
+                                        <i class="fa-regular fa-eye"></i> <?= number_format($ann['views_count'] ?? 0) ?>
+                                    </span>
                                 </td>
                                 <td style="text-align: right; white-space: nowrap;">
                                     <div class="action-buttons" style="display: inline-flex; align-items: center; gap: 0.35rem; justify-content: flex-end;">
@@ -362,18 +434,18 @@ require_once __DIR__ . '/includes/header.php';
                                             <i class="fa-solid fa-eye"></i> View
                                         </button>
                                         <?php if (is_super_admin()): ?>
-                                            <button type="button" class="btn btn-outline btn-sm" style="color: #7c3aed; border-color: #ddd6fe;" onclick="openExpirationModal(<?= (int)$ann['id'] ?>, <?= h(json_encode($ann['title'])) ?>, <?= h(json_encode($ann['expires_at'] ?? '')) ?>)" title="Extend or Override Expiration">
-                                                <i class="fa-solid fa-hourglass-half"></i> Expiration
+                                            <button type="button" class="btn-icon" style="color: #7c3aed; border-color: #ddd6fe; background: #faf5ff;" onclick="openExpirationModal(<?= (int)$ann['id'] ?>, <?= h(json_encode($ann['title'])) ?>, <?= h(json_encode($ann['expires_at'] ?? '')) ?>)" title="Override / Extend Expiration">
+                                                <i class="fa-solid fa-hourglass-half"></i>
                                             </button>
                                         <?php endif; ?>
                                         <?php if (can_manage_announcement($currentUser, $ann)): ?>
-                                            <a href="edit.php?id=<?= (int)$ann['id'] ?>" class="btn btn-outline btn-sm" style="color: #0284c7; border-color: #bae6fd;" title="Edit Announcement">
-                                                <i class="fa-solid fa-pen-to-square"></i> Edit
+                                            <a href="edit.php?id=<?= (int)$ann['id'] ?>" class="btn-icon" style="color: #0284c7; border-color: #bae6fd; background: #f0f9ff;" title="Edit Announcement">
+                                                <i class="fa-solid fa-pen-to-square"></i>
                                             </a>
                                             <?php if (($ann['status'] ?? '') !== 'expired'): ?>
-                                                <a href="delete.php?id=<?= (int)$ann['id'] ?>" class="btn btn-outline btn-sm" style="color: #dc2626; border-color: #fecaca;" onclick="return confirm('Are you sure you want to delete this announcement?');" title="Delete Announcement">
-                                                    <i class="fa-solid fa-trash"></i> Delete
-                                                </a>
+                                                <button type="button" class="btn-icon" style="color: #dc2626; border-color: #fecaca; background: #fef2f2;" onclick="openDeleteAnnModal(<?= (int)$ann['id'] ?>, <?= h(json_encode($ann['title'])) ?>)" title="Delete Announcement">
+                                                    <i class="fa-solid fa-trash"></i>
+                                                </button>
                                             <?php endif; ?>
                                         <?php endif; ?>
                                     </div>
@@ -428,15 +500,16 @@ require_once __DIR__ . '/includes/header.php';
             <button type="button" class="modal-close" onclick="closeModal('announcementModal')">&times;</button>
         </div>
         <div class="modal-body">
-            <div style="display: flex; gap: 0.5rem; align-items: center; margin-bottom: 1rem;">
+            <div style="display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; margin-bottom: 1rem;">
                 <span class="category-pill" id="modalCat">Category</span>
+                <span class="audience-pill" id="modalAudience"><i class="fa-solid fa-users"></i> All</span>
                 <span class="badge badge-status-approved"><i class="fa-solid fa-check"></i> Approved</span>
                 <span style="font-size: 0.8rem; color: var(--text-muted); margin-left: auto;" id="modalDate"></span>
             </div>
 
             <h2 style="font-size: 1.25rem; font-weight: 800; color: var(--text-main); margin-bottom: 0.75rem;" id="modalTitle"></h2>
 
-            <!-- Instagram-Style Carousel -->
+            <!-- Photo Slider Carousel -->
             <div id="approvedModalCarouselContainer"></div>
 
             <div style="background: #f8fafc; border: 1px solid var(--card-border); border-radius: var(--radius-md); padding: 0.85rem 1rem; margin-bottom: 1.25rem; font-size: 0.85rem;">
@@ -505,7 +578,36 @@ require_once __DIR__ . '/includes/header.php';
 </div>
 <?php endif; ?>
 
+<!-- Delete Announcement Confirmation Modal -->
+<div class="modal-overlay" id="deleteAnnModal">
+    <div class="modal-dialog" style="max-width: 460px;">
+        <div class="modal-header">
+            <h3 class="modal-title" style="color: var(--danger);"><i class="fa-solid fa-trash"></i> Delete Announcement</h3>
+            <button type="button" class="modal-close" onclick="closeModal('deleteAnnModal')">&times;</button>
+        </div>
+        <div class="modal-body" style="padding: 1.5rem 1.25rem;">
+            <div style="width: 52px; height: 52px; border-radius: 50%; background: #fef2f2; color: #dc2626; font-size: 1.4rem; display: flex; align-items: center; justify-content: center; margin: 0 auto 1rem; border: 1px solid #fee2e2;">
+                <i class="fa-solid fa-triangle-exclamation"></i>
+            </div>
+            <h4 style="font-size: 1.05rem; font-weight: 800; color: #0f172a; text-align: center; margin-bottom: 0.5rem;">
+                Are you sure you want to delete this announcement?
+            </h4>
+            <div id="deleteAnnTitleDisplay" style="padding: 0.75rem 1rem; border-radius: var(--radius-md); background: #fef2f2; border: 1px solid #fee2e2; color: #991b1b; font-size: 0.85rem; font-weight: 700; text-align: center;"></div>
+        </div>
+        <div class="modal-footer" style="display: flex; gap: 0.75rem; justify-content: flex-end; background: #f8fafc; padding: 1rem 1.25rem; border-top: 1px solid #e2e8f0;">
+            <button type="button" class="btn btn-outline" onclick="closeModal('deleteAnnModal')">Cancel</button>
+            <a href="#" id="deleteAnnConfirmLink" class="btn btn-danger"><i class="fa-solid fa-trash"></i> Delete</a>
+        </div>
+    </div>
+</div>
+
 <script>
+function openDeleteAnnModal(id, title) {
+    document.getElementById('deleteAnnTitleDisplay').textContent = title || 'Selected announcement';
+    document.getElementById('deleteAnnConfirmLink').href = 'delete.php?id=' + encodeURIComponent(id);
+    openModal('deleteAnnModal');
+}
+
 function openExpirationModal(id, title, currentExpiresAt) {
     document.getElementById('exp_ann_id').value = id;
     document.getElementById('exp_ann_title').textContent = title || '';
@@ -518,12 +620,13 @@ function openExpirationModal(id, title, currentExpiresAt) {
 function viewAnnouncementModal(ann) {
     document.getElementById('modalTitle').textContent = ann.title || '';
     document.getElementById('modalCat').textContent = ann.category || 'General';
+    document.getElementById('modalAudience').innerHTML = '<i class="fa-solid fa-users"></i> ' + (ann.target_audience || 'All');
     document.getElementById('modalDate').textContent = 'Created: ' + (ann.created_at || '');
     document.getElementById('modalAuthor').textContent = (ann.author_name || 'Announcer') + (ann.author_email ? ' (' + ann.author_email + ')' : '');
     document.getElementById('modalReviewer').textContent = (ann.reviewer_name || 'Admin') + (ann.reviewed_at ? ' on ' + ann.reviewed_at : '');
     document.getElementById('modalContent').textContent = ann.content || ann.summary || '';
 
-    // Render Instagram Carousel
+    // Render Photo Slider Carousel
     window.renderInstagramCarousel(ann.images || [], 'approvedModalCarouselContainer', '../');
 
     openModal('announcementModal');

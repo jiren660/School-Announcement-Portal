@@ -104,7 +104,7 @@ $schoolYear = trim((string)get_system_setting('academic_year', 'A.Y. ' . date('Y
                     </a>
                 </li>
                 <li class="nav-item">
-                    <a href="view_announcements.php" class="nav-link <?= ($activeNav === 'view_announcements.php' && empty($currentQuery)) ? 'active' : '' ?>">
+                    <a href="view_announcements.php" class="nav-link <?= $activeNav === 'view_announcements.php' ? 'active' : '' ?>">
                         <i class="fa-solid fa-bullhorn nav-icon"></i>
                         <span class="nav-text">Announcement Management</span>
                     </a>
@@ -432,4 +432,24 @@ $schoolYear = trim((string)get_system_setting('academic_year', 'A.Y. ' . date('Y
         </div>
     </div>
 </aside>
+<script>
+(function () {
+    var nav = document.querySelector('#adminSidebar .sidebar-nav');
+    if (!nav) return;
+    try {
+        var saved = sessionStorage.getItem('portal_sidebar_scroll');
+        if (saved !== null) {
+            nav.scrollTop = parseInt(saved, 10) || 0;
+        }
+        var activeLink = nav.querySelector('.nav-link.active');
+        if (activeLink) {
+            var navRect = nav.getBoundingClientRect();
+            var linkRect = activeLink.getBoundingClientRect();
+            if (linkRect.top < navRect.top || linkRect.bottom > navRect.bottom) {
+                nav.scrollTop = activeLink.offsetTop - Math.max(0, (nav.clientHeight - activeLink.offsetHeight) / 2);
+            }
+        }
+    } catch (e) {}
+})();
+</script>
 <div class="sidebar-backdrop" id="sidebarBackdrop"></div>

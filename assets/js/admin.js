@@ -50,6 +50,39 @@ document.addEventListener('DOMContentLoaded', function () {
     if (sidebarCloseBtn) sidebarCloseBtn.addEventListener('click', closeSidebar);
     if (sidebarBackdrop) sidebarBackdrop.addEventListener('click', closeSidebar);
 
+    // 1b. Preserve Sidebar Scroll Position & Keep Active Tab Visible Across Page Loads
+    const sidebarNav = document.querySelector('.sidebar-nav');
+    if (sidebarNav) {
+        const storageKey = 'portal_sidebar_scroll';
+        try {
+            const savedScroll = sessionStorage.getItem(storageKey);
+            if (savedScroll !== null) {
+                sidebarNav.scrollTop = parseInt(savedScroll, 10) || 0;
+            }
+            const activeNavLink = sidebarNav.querySelector('.nav-link.active');
+            if (activeNavLink) {
+                const navRect = sidebarNav.getBoundingClientRect();
+                const linkRect = activeNavLink.getBoundingClientRect();
+                if (linkRect.top < navRect.top || linkRect.bottom > navRect.bottom) {
+                    sidebarNav.scrollTop = activeNavLink.offsetTop - Math.max(0, (sidebarNav.clientHeight - activeNavLink.offsetHeight) / 2);
+                    sessionStorage.setItem(storageKey, String(sidebarNav.scrollTop));
+                }
+            }
+        } catch (e) {}
+
+        const saveSidebarScroll = function () {
+            try {
+                sessionStorage.setItem(storageKey, String(sidebarNav.scrollTop));
+            } catch (e) {}
+        };
+
+        sidebarNav.addEventListener('scroll', saveSidebarScroll, { passive: true });
+        sidebarNav.querySelectorAll('a.nav-link').forEach(link => {
+            link.addEventListener('click', saveSidebarScroll);
+        });
+        window.addEventListener('beforeunload', saveSidebarScroll);
+    }
+
     // 2. Flash Alert Auto-Dismiss
     const flashAlert = document.getElementById('flashAlert');
     if (flashAlert) {
