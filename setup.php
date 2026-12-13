@@ -92,6 +92,17 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && !$isDoneModal) {
                 set_system_setting('brand_sidebar_color', $sidebarColor);
                 set_system_setting('branding_configured', '1');
 
+                $brandingNow = get_institution_branding();
+                save_initial_setup_snapshot([
+                    'portal_name' => $portalName,
+                    'brand_logo_path' => $brandingNow['raw_logo_path'],
+                    'brand_bg_path' => $brandingNow['raw_bg_path'],
+                    'brand_primary_color' => $primaryColor,
+                    'brand_secondary_color' => $secondaryColor,
+                    'brand_accent_color' => $accentColor,
+                    'brand_sidebar_color' => $sidebarColor,
+                ], true);
+
                 $hash = password_hash($adminPassword, PASSWORD_DEFAULT);
                 $now = date('Y-m-d H:i:s');
                 $ins = $pdo->prepare("

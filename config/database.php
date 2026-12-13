@@ -663,12 +663,14 @@ function get_organization_logo(?string $org_name, ?string $default = 'assets/ima
 }
 
 /**
- * Retrieve a persisted system setting from the database (with static cache)
+ * Retrieve a persisted system setting from the database (with request cache)
  */
 function get_system_setting(string $key, $default = null) {
-    static $settings_cache = [];
-    if (array_key_exists($key, $settings_cache)) {
-        return $settings_cache[$key];
+    if (!isset($GLOBALS['_system_settings_cache']) || !is_array($GLOBALS['_system_settings_cache'])) {
+        $GLOBALS['_system_settings_cache'] = [];
+    }
+    if (array_key_exists($key, $GLOBALS['_system_settings_cache'])) {
+        return $GLOBALS['_system_settings_cache'][$key];
     }
     $db = get_db();
     if ($db) {
@@ -677,7 +679,7 @@ function get_system_setting(string $key, $default = null) {
             $stmt->execute([$key]);
             $val = $stmt->fetchColumn();
             if ($val !== false && $val !== null) {
-                return $settings_cache[$key] = $val;
+                return $GLOBALS['_system_settings_cache'][$key] = $val;
             }
         } catch (Exception $e) {
             // Fallback to default
@@ -699,10 +701,97 @@ function set_system_setting(string $key, ?string $value): bool {
         } else {
             $stmt = $db->prepare("INSERT INTO system_settings (setting_key, setting_value, updated_at) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE setting_value = VALUES(setting_value), updated_at = VALUES(updated_at)");
         }
-        return $stmt->execute([$key, $value, date('Y-m-d H:i:s')]);
+        $ok = $stmt->execute([$key, $value, date('Y-m-d H:i:s')]);
+        if ($ok && isset($GLOBALS['_system_settings_cache']) && is_array($GLOBALS['_system_settings_cache'])) {
+            if ($value === null) {
+                unset($GLOBALS['_system_settings_cache'][$key]);
+            } else {
+                $GLOBALS['_system_settings_cache'][$key] = $value;
+            }
+        }
+        return $ok;
     } catch (Exception $e) {
         return false;
     }
+}
+
+/**
+ * Returns built-in factory default portal identity, workflow, and CMS branding settings.
+ */
+function get_default_portal_settings(): array {
+    return [
+        'portal_name' => 'International State College of the Philippines',
+        'academic_year' => 'A.Y. 2026-2027',
+        'academic_term' => '1st Semester',
+        'require_approval' => '1',
+        'allow_drafts' => '1',
+        'allow_carousel' => '1',
+        'default_expiration_months' => '2',
+        'brand_logo_path' => 'assets/images/iscp_logo.png',
+        'brand_bg_path' => 'assets/images/iscp_school.jpg',
+        'brand_primary_color' => '#0284c7',
+        'brand_secondary_color' => '#0369a1',
+        'brand_accent_color' => '#38bdf8',
+        'brand_sidebar_color' => '#025c8d',
+    ];
+}
+
+/**
+ * Returns the snapshot of settings captured during initial CMS setup, if available.
+ */
+function get_initial_setup_snapshot(): ?array {
+    $raw = get_system_setting('initial_setup_snapshot', '');
+    if (!is_string($raw) || trim($raw) === '') {
+        return null;
+    }
+    $decoded = json_decode($raw, true);
+    if (!is_array($decoded) || empty($decoded)) {
+        return null;
+    }
+    $defaults = get_default_portal_settings();
+    $clean = [];
+    foreach ($defaults as $key => $fallback) {
+        $val = isset($decoded[$key]) ? trim((string)$decoded[$key]) : $fallback;
+        if (($key === 'brand_logo_path' || $key === 'brand_bg_path') && ($val === '' || !file_exists(dirname(__DIR__) . '/' . ltrim($val, '/')))) {
+            $val = $fallback;
+        }
+        $clean[$key] = $val !== '' ? $val : $fallback;
+    }
+    return $clean;
+}
+
+/**
+ * Saves the initial setup snapshot so admins can reset back to what was originally configured.
+ */
+function save_initial_setup_snapshot(array $values, bool $overwrite = false): bool {
+    if (!$overwrite && get_initial_setup_snapshot() !== null) {
+        return true;
+    }
+    $defaults = get_default_portal_settings();
+    $snapshot = [];
+    foreach ($defaults as $key => $fallback) {
+        $val = isset($values[$key]) ? trim((string)$values[$key]) : $fallback;
+        $snapshot[$key] = $val !== '' ? $val : $fallback;
+    }
+    return set_system_setting('initial_setup_snapshot', json_encode($snapshot, JSON_UNESCAPED_SLASHES));
+}
+
+/**
+ * Resets portal identity, workflow policies, and CMS branding back to initial setup or factory defaults.
+ */
+function reset_portal_settings(string $mode = 'initial'): array {
+    $snapshot = get_initial_setup_snapshot();
+    $useInitial = ($mode === 'initial' && $snapshot !== null);
+    $target = $useInitial ? $snapshot : get_default_portal_settings();
+
+    foreach ($target as $key => $value) {
+        if (!set_system_setting($key, (string)$value)) {
+            return ['success' => false, 'mode' => $useInitial ? 'initial' : 'factory'];
+        }
+    }
+    set_system_setting('branding_configured', $useInitial ? '1' : '0');
+
+    return ['success' => true, 'mode' => $useInitial ? 'initial' : 'factory'];
 }
 
 /**
@@ -814,13 +903,37 @@ function get_institution_branding(string $pathPrefix = ''): array {
 /**
  * Outputs CSS custom property overrides for CMS institution branding.
  */
-function get_branding_css_vars(): string {
-    $b = get_institution_branding();
+function get_branding_css_vars(string $pathPrefix = ''): string {
+    $b = get_institution_branding($pathPrefix);
+    $hexToRgb = static function (string $hex, string $fallback = '2, 132, 199'): string {
+        $clean = ltrim($hex, '#');
+        if (strlen($clean) !== 6 || !ctype_xdigit($clean)) {
+            return $fallback;
+        }
+        return implode(', ', [
+            hexdec(substr($clean, 0, 2)),
+            hexdec(substr($clean, 2, 2)),
+            hexdec(substr($clean, 4, 2)),
+        ]);
+    };
+
     $p = htmlspecialchars($b['primary_color'], ENT_QUOTES, 'UTF-8');
     $pd = htmlspecialchars($b['primary_dark'], ENT_QUOTES, 'UTF-8');
     $ac = htmlspecialchars($b['accent_color'], ENT_QUOTES, 'UTF-8');
     $sb = htmlspecialchars($b['sidebar_bg'], ENT_QUOTES, 'UTF-8');
-    return "<style>:root{--primary:{$p};--primary-dark:{$pd};--primary-hover:{$pd};--accent:{$ac};--sidebar-bg:{$sb};--primary-gradient:linear-gradient(135deg,{$p} 0%,{$pd} 100%);}</style>";
+    $pRgb = $hexToRgb($b['primary_color'], '2, 132, 199');
+    $pdRgb = $hexToRgb($b['primary_dark'], '3, 105, 161');
+    $acRgb = $hexToRgb($b['accent_color'], '56, 189, 248');
+    $sbRgb = $hexToRgb($b['sidebar_bg'], '2, 92, 141');
+    $bgUrl = str_replace(["'", "\\", "\n", "\r"], ["%27", "/", "", ""], $b['bg_path']);
+
+    return "<style>:root{"
+        . "--primary:{$p};--primary-dark:{$pd};--primary-hover:{$pd};--accent:{$ac};--sidebar-bg:{$sb};"
+        . "--primary-rgb:{$pRgb};--primary-dark-rgb:{$pdRgb};--accent-rgb:{$acRgb};--sidebar-rgb:{$sbRgb};"
+        . "--primary-light:rgba({$pRgb},0.1);"
+        . "--primary-gradient:linear-gradient(135deg,{$p} 0%,{$pd} 100%);"
+        . "--brand-bg-image:url('{$bgUrl}');"
+        . "}</style>";
 }
 
 /**

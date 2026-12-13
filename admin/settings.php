@@ -14,11 +14,30 @@ $page_title = 'System Settings';
 $page_subtitle = 'Manage institutional portal preferences, announcement expiration, SMTP email, and access configurations.';
 $activeNav = 'settings.php';
 
-// Handle Settings Save or SMTP Test
+// Handle Settings Save, Reset, or SMTP Test
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $postAction = $_POST['action'] ?? '';
     if (!verify_csrf_token()) {
         set_flash('danger', 'Security validation failed.');
-    } elseif (($_POST['action'] ?? '') === 'test_smtp') {
+    } elseif ($postAction === 'reset_initial_setup') {
+        $res = reset_portal_settings('initial');
+        if ($res['success']) {
+            log_activity('settings_reset_initial', 'Portal identity, workflow, and CMS branding reset to initial setup configuration.');
+            set_flash('success', $res['mode'] === 'initial'
+                ? 'Settings have been restored to the original initial setup configuration.'
+                : 'Settings have been restored to the default system configuration.');
+        } else {
+            set_flash('danger', 'Failed to reset portal settings.');
+        }
+    } elseif ($postAction === 'reset_factory_defaults') {
+        $res = reset_portal_settings('factory');
+        if ($res['success']) {
+            log_activity('settings_reset_defaults', 'Portal identity, workflow, and CMS branding restored to factory defaults.');
+            set_flash('success', 'Settings have been restored to the original built-in system defaults.');
+        } else {
+            set_flash('danger', 'Failed to restore system defaults.');
+        }
+    } elseif ($postAction === 'test_smtp') {
         $testTo = trim($_POST['test_email'] ?? $currentUser['email'] ?? '');
         $res = smtp_send_mail(
             $testTo,
@@ -96,6 +115,7 @@ $allowCarousel = get_system_setting('allow_carousel', '1') === '1';
 $defaultExpMonths = get_default_expiration_months();
 $smtpCfg = get_smtp_config();
 $branding = get_institution_branding('../');
+$initialSnapshot = get_initial_setup_snapshot();
 
 require_once __DIR__ . '/includes/header.php';
 ?>
@@ -310,9 +330,9 @@ require_once __DIR__ . '/includes/header.php';
                     <div class="form-group" style="display: flex; align-items: center; gap: 1.25rem; flex-wrap: wrap; padding: 1rem; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 10px; margin-bottom: 1.25rem;">
                         <img id="brandBgPreview" src="<?= h($branding['bg_path']) ?>" alt="Portal Background" style="width: 96px; height: 64px; object-fit: cover; border-radius: 10px; background: #fff; border: 1px solid #cbd5e1;">
                         <div style="flex: 1; min-width: 220px;">
-                            <label class="form-label" style="margin-bottom: 0.35rem;">Portal / Login Background Image</label>
+                            <label class="form-label" style="margin-bottom: 0.35rem;">Portal &amp; Public Hero Background Image</label>
                             <input type="file" name="brand_bg" id="brandBgInput" class="form-control" accept="image/png,image/jpeg,image/webp">
-                            <div class="form-hint">Applied to the Sign In, Registration, and Password Recovery pages.</div>
+                            <div class="form-hint">Applied to the Public Bulletin hero banner, Sign In, Registration, and Password Recovery pages.</div>
                         </div>
                     </div>
 
@@ -369,12 +389,23 @@ require_once __DIR__ . '/includes/header.php';
             </div>
 
             <!-- Action Buttons -->
-            <div style="display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap;">
-                <button type="submit" class="btn btn-primary" style="padding: 0.75rem 1.75rem;">
-                    <i class="fa-solid fa-floppy-disk"></i>
-                    <span>Save Portal Settings</span>
+            <div style="display: flex; gap: 0.75rem; align-items: center; justify-content: space-between; flex-wrap: wrap;">
+                <div style="display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap;">
+                    <button type="submit" class="btn btn-primary" style="padding: 0.75rem 1.75rem;">
+                        <i class="fa-solid fa-floppy-disk"></i>
+                        <span>Save Portal Settings</span>
+                    </button>
+                    <a href="index.php" class="btn btn-outline" style="padding: 0.75rem 1.25rem;">Cancel</a>
+                </div>
+                <button
+                    type="button"
+                    onclick="openResetConfirmModal('<?= $initialSnapshot !== null ? 'initial' : 'factory' ?>')"
+                    class="btn btn-outline-danger"
+                    style="padding: 0.75rem 1.25rem;"
+                >
+                    <i class="fa-solid fa-rotate-left"></i>
+                    <span><?= $initialSnapshot !== null ? 'Reset to Initial Setup' : 'Reset to Default Setup' ?></span>
                 </button>
-                <a href="index.php" class="btn btn-outline" style="padding: 0.75rem 1.25rem;">Cancel</a>
             </div>
         </form>
         </div>
@@ -430,6 +461,31 @@ require_once __DIR__ . '/includes/header.php';
                     <div style="display: flex; justify-content: space-between; padding-top: 0.75rem;">
                         <span style="color: #64748b;">Timezone:</span>
                         <span style="font-weight: 600; color: var(--text-main);">Asia/Manila (GMT+8)</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Reset Configuration Card -->
+            <div class="content-card" style="margin-bottom: 1.5rem; border-color: #fecaca;">
+                <div class="card-header">
+                    <div class="card-header-left">
+                        <i class="fa-solid fa-rotate-left" style="color: #dc2626;"></i>
+                        <h3 class="card-title" style="font-size: 1rem;">Reset Portal Settings</h3>
+                    </div>
+                </div>
+                <div class="card-body" style="font-size: 0.85rem; line-height: 1.55;">
+                    <p style="color: #64748b; margin-bottom: 0.9rem;">
+                        Revert Institution Name, Academic Term, Publishing Workflows, Logo, Background, and CMS Theme Colors. <em>(SMTP email settings and user accounts are preserved.)</em>
+                    </p>
+                    <div style="display: flex; flex-direction: column; gap: 0.6rem;">
+                        <?php if ($initialSnapshot !== null): ?>
+                            <button type="button" onclick="openResetConfirmModal('initial')" class="btn btn-outline-danger btn-sm" style="width: 100%; justify-content: center;">
+                                <i class="fa-solid fa-clock-rotate-left"></i> Reset to Initial Setup (<?= h($initialSnapshot['portal_name']) ?>)
+                            </button>
+                        <?php endif; ?>
+                        <button type="button" onclick="openResetConfirmModal('factory')" class="btn btn-outline btn-sm" style="width: 100%; justify-content: center;">
+                            <i class="fa-solid fa-arrow-rotate-left"></i> Restore Built-in System Defaults
+                        </button>
                     </div>
                 </div>
             </div>
@@ -542,6 +598,68 @@ require_once __DIR__ . '/includes/header.php';
         canvas.addEventListener('mousemove', e => { if (dragging) pickFromWheel(e); });
     }
 })();
+
+function openResetConfirmModal(mode) {
+    const actionInput = document.getElementById('resetActionInput');
+    const titleEl = document.getElementById('resetModalTitleText');
+    const headingEl = document.getElementById('resetModalHeading');
+    const descEl = document.getElementById('resetModalDesc');
+    const summaryEl = document.getElementById('resetModalSummary');
+    const confirmBtnText = document.getElementById('resetModalConfirmText');
+
+    if (mode === 'initial') {
+        actionInput.value = 'reset_initial_setup';
+        titleEl.textContent = 'Reset to Initial Setup';
+        headingEl.textContent = 'Are you sure you want to restore the initial setup?';
+        descEl.textContent = 'All current changes to your portal identity, academic term, publishing workflows, uploaded logo/background, and CMS theme colors will be reverted back to what was configured during initial setup.';
+        summaryEl.textContent = <?= json_encode($initialSnapshot ? ('Restores: ' . $initialSnapshot['portal_name'] . ' (Initial Setup Branding & Policies)') : 'Restores initial setup configuration') ?>;
+        confirmBtnText.textContent = 'Yes, Reset to Initial Setup';
+    } else {
+        actionInput.value = 'reset_factory_defaults';
+        titleEl.textContent = 'Restore System Defaults';
+        headingEl.textContent = 'Are you sure you want to restore built-in defaults?';
+        descEl.textContent = 'This will reset your Institution Name, Academic Term, Publishing Workflows, Official Logo, Background Image, and CMS Theme Colors back to the original built-in system defaults.';
+        summaryEl.textContent = 'Restores: International State College of the Philippines (Default ISCP Blue Theme)';
+        confirmBtnText.textContent = 'Yes, Restore Defaults';
+    }
+
+    openModal('resetConfirmModal');
+}
 </script>
+
+<!-- Reset Portal Settings Confirmation Modal -->
+<div class="modal-overlay" id="resetConfirmModal">
+    <div class="modal-dialog" style="max-width: 480px;">
+        <form method="POST" action="settings.php">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" id="resetActionInput" value="reset_factory_defaults">
+            <div class="modal-header">
+                <h3 class="modal-title" style="color: var(--danger);"><i class="fa-solid fa-rotate-left"></i> <span id="resetModalTitleText">Reset Portal Settings</span></h3>
+                <button type="button" class="modal-close" onclick="closeModal('resetConfirmModal')">&times;</button>
+            </div>
+            <div class="modal-body" style="padding: 1.5rem 1.25rem;">
+                <div style="width: 54px; height: 54px; border-radius: 50%; background: #fef2f2; color: #dc2626; font-size: 1.45rem; display: flex; align-items: center; justify-content: center; margin: 0 auto 1.15rem; border: 1px solid #fee2e2;">
+                    <i class="fa-solid fa-triangle-exclamation"></i>
+                </div>
+                <h4 id="resetModalHeading" style="font-size: 1.1rem; font-weight: 800; color: #0f172a; text-align: center; margin-bottom: 0.65rem;">
+                    Are you sure you want to reset settings?
+                </h4>
+                <p id="resetModalDesc" style="font-size: 0.88rem; color: #64748b; line-height: 1.55; text-align: center; margin-bottom: 1rem;">
+                    This will revert your institutional identity, workflow policies, logo, background, and CMS colors.
+                </p>
+                <div id="resetModalSummary" style="padding: 0.85rem 1rem; border-radius: var(--radius-md); background: #fef2f2; border: 1px solid #fee2e2; color: #991b1b; font-size: 0.84rem; font-weight: 700; text-align: center;"></div>
+                <p style="font-size: 0.8rem; color: #64748b; text-align: center; margin-top: 0.9rem; margin-bottom: 0;">
+                    <i class="fa-solid fa-circle-info"></i> User accounts, announcements, and SMTP email settings will not be deleted.
+                </p>
+            </div>
+            <div class="modal-footer" style="display: flex; gap: 0.75rem; justify-content: flex-end; background: #f8fafc; padding: 1rem 1.25rem; border-top: 1px solid #e2e8f0;">
+                <button type="button" class="btn btn-outline" onclick="closeModal('resetConfirmModal')">Cancel</button>
+                <button type="submit" class="btn btn-danger">
+                    <i class="fa-solid fa-rotate-left"></i> <span id="resetModalConfirmText">Yes, Reset Settings</span>
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
 
 <?php require_once __DIR__ . '/includes/footer.php'; ?>

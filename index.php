@@ -157,12 +157,13 @@ $urgent_alerts = array_values(array_filter($announcements, function ($item) {
 }));
 $urgent_alert = $urgent_alerts[0] ?? null;
 ?>
+<?php $branding = get_institution_branding(); ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>School Announcement Portal - International State College of the Philippines</title>
+    <title>School Announcement Portal - <?= htmlspecialchars($branding['portal_name']) ?></title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -171,7 +172,6 @@ $urgent_alert = $urgent_alerts[0] ?? null;
     <?= get_branding_css_vars() ?>
 </head>
 <body>
-<?php $branding = get_institution_branding(); ?>
 
     <!-- Top Navigation Bar -->
     <header class="navbar">
@@ -187,10 +187,10 @@ $urgent_alert = $urgent_alerts[0] ?? null;
             <div class="nav-actions" style="display: flex; align-items: center; gap: 0.75rem;">
                 <?php if ($isStudentLoggedIn): ?>
                     <div style="display: flex; align-items: center; gap: 0.5rem; background: rgba(255, 255, 255, 0.12); padding: 0.4rem 0.85rem; border-radius: var(--radius-full); border: 1px solid rgba(255, 255, 255, 0.2); color: #ffffff; font-size: 0.85rem;">
-                        <i class="fa-solid fa-user-graduate" style="color: #38bdf8;"></i>
+                        <i class="fa-solid fa-user-graduate" style="color: var(--accent);"></i>
                         <span style="font-weight: 700;"><?= htmlspecialchars($studentName) ?></span>
                         <?php if (!empty($studentDepartment)): ?>
-                            <span style="background: #0284c7; color: #ffffff; font-size: 0.68rem; font-weight: 700; padding: 0.15rem 0.55rem; border-radius: var(--radius-full); max-width: 180px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;" title="<?= htmlspecialchars($studentDepartment) ?>">
+                            <span style="background: var(--primary-dark); color: #ffffff; font-size: 0.68rem; font-weight: 700; padding: 0.15rem 0.55rem; border-radius: var(--radius-full); max-width: 180px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border: 1px solid rgba(255, 255, 255, 0.22);" title="<?= htmlspecialchars($studentDepartment) ?>">
                                 <?= htmlspecialchars($studentDepartment) ?>
                             </span>
                         <?php endif; ?>
@@ -200,7 +200,7 @@ $urgent_alert = $urgent_alerts[0] ?? null;
                         <span>Sign Out</span>
                     </a>
                 <?php else: ?>
-                    <a href="register.php" class="nav-btn-signin" style="background: rgba(14, 165, 233, 0.15); border-color: rgba(56, 189, 248, 0.4); color: #38bdf8;">
+                    <a href="register.php" class="nav-btn-signin nav-btn-register">
                         <i class="fa-solid fa-user-plus"></i>
                         <span>Student Registration</span>
                     </a>
@@ -265,7 +265,7 @@ $urgent_alert = $urgent_alerts[0] ?? null;
             </h2>
             <p class="hero-subtitle">Official announcements, academic schedules, events, and advisories for enrolled students of <?= htmlspecialchars($studentDepartment ?: $studentCollege) ?>.</p>
         <?php else: ?>
-            <h2 class="hero-title">ISCP Campus Bulletins & Announcements</h2>
+            <h2 class="hero-title"><?= htmlspecialchars($branding['portal_name']) ?><br><span style="font-size: 0.62em; font-weight: 700; opacity: 0.94;">Campus Bulletins &amp; Announcements</span></h2>
             <p class="hero-subtitle">Stay informed with the latest official advisories, academic schedules, events, and campus updates.</p>
         <?php endif; ?>
 
@@ -283,12 +283,12 @@ $urgent_alert = $urgent_alerts[0] ?? null;
 
     <!-- Scope Notice Banner -->
     <?php if ($isStudentLoggedIn): ?>
-        <div style="max-width: 1200px; margin: 0 auto 1.5rem; padding: 0.85rem 1.25rem; background: rgba(2, 132, 199, 0.08); border: 1px solid rgba(2, 132, 199, 0.25); border-radius: 10px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem;">
-            <div style="display: flex; align-items: center; gap: 0.6rem; font-size: 0.88rem; color: #0284c7;">
-                <i class="fa-solid fa-circle-check" style="font-size: 1.1rem;"></i>
+        <div style="max-width: 1200px; margin: 0 auto 1.5rem; padding: 0.85rem 1.25rem; background: rgba(var(--primary-rgb, 2, 132, 199), 0.08); border: 1px solid rgba(var(--primary-rgb, 2, 132, 199), 0.25); border-radius: 10px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem;">
+            <div style="display: flex; align-items: center; gap: 0.6rem; font-size: 0.88rem; color: var(--primary-dark, #0369a1);">
+                <i class="fa-solid fa-circle-check" style="font-size: 1.1rem; color: var(--primary);"></i>
                 <span><strong>Signed In (<?= htmlspecialchars($studentName) ?>):</strong> Displaying announcements for your enrolled <strong><?= htmlspecialchars($studentCollege ?: 'College') ?></strong> and <strong><?= htmlspecialchars($studentDepartment ?: 'Department') ?></strong>.</span>
             </div>
-            <a href="student/index.php" style="font-size: 0.82rem; font-weight: 700; color: #0284c7; text-decoration: none;">
+            <a href="student/index.php" style="font-size: 0.82rem; font-weight: 700; color: var(--primary); text-decoration: none;">
                 Student Portal <i class="fa-solid fa-arrow-right"></i>
             </a>
         </div>
@@ -406,7 +406,7 @@ $urgent_alert = $urgent_alerts[0] ?? null;
                                 <i class="fa-solid <?= $scopeIcon ?>"></i> <?= $scopeLabel ?>
                             </span>
                             <?php if (!empty($item['is_pinned'])): ?>
-                                <span title="Pinned to top" style="font-size: 0.75rem; font-weight: 700; color: #0284c7;">📌 Pinned</span>
+                                <span title="Pinned to top" style="font-size: 0.75rem; font-weight: 700; color: var(--primary);">📌 Pinned</span>
                             <?php endif; ?>
                         </div>
                     </div>
@@ -475,7 +475,7 @@ $urgent_alert = $urgent_alerts[0] ?? null;
 
     <!-- Footer -->
     <footer class="footer">
-        <p>&copy; <?= date('Y') ?> International State College of the Philippines — School Announcement Portal</p>
+        <p>&copy; <?= date('Y') ?> <?= htmlspecialchars($branding['portal_name']) ?> — School Announcement Portal</p>
     </footer>
 
     <script src="assets/js/app.js"></script>
